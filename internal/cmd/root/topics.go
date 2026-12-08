@@ -39,9 +39,17 @@ func helpTopics() []*cobra.Command {
 				LFED_DEBUG
 				    Set to any value to print debug output on stderr.
 
+				LFED_NO_UPDATE_NOTIFIER
+				    Set to any value to disable the check for a newer lfed
+				    release. Without it, lfed checks at most once in 24 hours
+				    when stdout and stderr are terminals, and prints a notice
+				    on stderr.
+
 				GITHUB_TOKEN, GH_TOKEN
 				    A token for ghcr.io. lfed also reads the Docker config and
 				    "gh auth token". The token MUST have the read:packages scope.
+				    "lfed update" and the check for a newer release send the
+				    token to the GitHub API, which limits requests without one.
 
 				NO_COLOR, CLICOLOR=0, TERM=dumb
 				    Disable colour. CLICOLOR_FORCE enables colour without a terminal.

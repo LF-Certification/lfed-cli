@@ -8,6 +8,7 @@ import (
 
 	"go.ed.linuxfoundation.org/lfed/internal/config"
 	"go.ed.linuxfoundation.org/lfed/internal/contexts"
+	"go.ed.linuxfoundation.org/lfed/internal/selfupdate"
 	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
 )
@@ -30,6 +31,8 @@ type Factory struct {
 	Token func(ctx context.Context) (string, error)
 
 	Executable func() (string, error)
+
+	Updater *selfupdate.Client
 }
 
 func New(version string) *Factory {
@@ -39,6 +42,7 @@ func New(version string) *Factory {
 		Debug:      os.Getenv("LFED_DEBUG") != "",
 		Config:     config.Load,
 		Executable: os.Executable,
+		Updater:    selfupdate.NewClient(),
 	}
 	f.Context = func() (contexts.Context, error) {
 		cfg, err := f.Config()

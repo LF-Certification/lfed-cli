@@ -11,6 +11,7 @@ import (
 	authcmd "go.ed.linuxfoundation.org/lfed/internal/cmd/auth"
 	contextcmd "go.ed.linuxfoundation.org/lfed/internal/cmd/context"
 	plugincmd "go.ed.linuxfoundation.org/lfed/internal/cmd/plugin"
+	updatecmd "go.ed.linuxfoundation.org/lfed/internal/cmd/update"
 	"go.ed.linuxfoundation.org/lfed/internal/cmd/version"
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
@@ -60,6 +61,7 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
 		return &cmdutil.UsageError{Err: err, Cmd: c}
 	})
+	cmd.PersistentPreRun = func(c *cobra.Command, _ []string) { notifyUpdate(c, f) }
 
 	pf := cmd.PersistentFlags()
 	pf.StringVarP(&f.ContextFlag, "context", "c", "", "Deployment context: dev, staging or prod. Overrides LFED_CONTEXT and the config file.")
@@ -74,6 +76,7 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		contextcmd.NewCmd(f),
 		authcmd.NewCmd(f),
 		plugincmd.NewCmd(f),
+		updatecmd.NewCmd(f),
 	} {
 		c.GroupID = "core"
 		cmd.AddCommand(c)

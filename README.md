@@ -15,6 +15,20 @@ The script installs the newest release into `~/.local/bin`.
 With `cosign` on `PATH`, the script verifies the release signature.
 `LFED_REQUIRE_SIGNATURE=1` makes a missing `cosign` an error.
 
+## Update
+
+```sh
+lfed update
+```
+
+`lfed update` replaces the running binary with the newest release.
+`--version X.Y.Z` installs one release. `--dry-run` prints the plan.
+`lfed` verifies the Sigstore signature of `checksums.txt`, then the archive checksum. It does not need `cosign`.
+`lfed` pins the identity of `release.yml` for this check. You MUST NOT rename that workflow file.
+
+In a terminal, `lfed` checks for a newer release at most once in 24 hours and prints a notice on stderr.
+The check waits at most 2 seconds. `LFED_NO_UPDATE_NOTIFIER=1` disables it.
+
 ## Usage
 
 ```sh
