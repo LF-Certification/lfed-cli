@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.0] - 2026-12-08
+
+### Features
+
+- [**breaking**] Align the command line with cli.style
+
+### Bug fixes
+
+- *(iostreams)* Detect terminal via driver, not file mode
+
+### Documentation
+
+- *(readme)* Document scripting, uninstall, plugin SDK, design
+- *(verify)* Update verification skill recipes for new CLI contract
+
+### Miscellaneous
+
+- *(release)* Bump minor on breaking change below 1.0.0
+
 ## [0.4.0] - 2026-12-08
 
 ### Features
