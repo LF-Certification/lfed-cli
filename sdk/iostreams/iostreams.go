@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"runtime"
+
+	"golang.org/x/term"
 )
 
 type IOStreams struct {
@@ -12,10 +14,11 @@ type IOStreams struct {
 	Out    io.Writer
 	ErrOut io.Writer
 
-	stdinTTY     bool
-	stdoutTTY    bool
-	stderrTTY    bool
-	colorEnabled bool
+	stdinTTY  bool
+	stdoutTTY bool
+	stderrTTY bool
+	colorOut  bool
+	colorErr  bool
 }
 
 func System() *IOStreams {
@@ -27,7 +30,8 @@ func System() *IOStreams {
 		stdoutTTY: isTerminal(os.Stdout),
 		stderrTTY: isTerminal(os.Stderr),
 	}
-	s.colorEnabled = envColorEnabled(s.stdoutTTY)
+	s.colorOut = envColorEnabled(s.stdoutTTY)
+	s.colorErr = envColorEnabled(s.stderrTTY)
 	return s
 }
 
@@ -46,26 +50,33 @@ func (s *IOStreams) SetStdinTTY(v bool)  { s.stdinTTY = v }
 func (s *IOStreams) SetStdoutTTY(v bool) { s.stdoutTTY = v }
 func (s *IOStreams) SetStderrTTY(v bool) { s.stderrTTY = v }
 
-func (s *IOStreams) ColorEnabled() bool     { return s.colorEnabled }
-func (s *IOStreams) SetColorEnabled(v bool) { s.colorEnabled = v }
+// ColorEnabled reports whether text for Out takes colour.
+func (s *IOStreams) ColorEnabled() bool { return s.colorOut }
 
+// ErrColorEnabled reports whether text for ErrOut takes colour.
+func (s *IOStreams) ErrColorEnabled() bool { return s.colorErr }
+
+// SetColorEnabled sets colour for Out and ErrOut.
+func (s *IOStreams) SetColorEnabled(v bool) { s.colorOut, s.colorErr = v, v }
+
+// ColorScheme colours text for Out. Use ErrColorScheme for text that goes
+// to ErrOut: each stream can be a terminal while the other is not.
 func (s *IOStreams) ColorScheme() *ColorScheme {
-	return &ColorScheme{enabled: s.colorEnabled}
+	return &ColorScheme{enabled: s.colorOut}
 }
 
-func isTerminal(w any) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
+// ErrColorScheme colours text for ErrOut.
+func (s *IOStreams) ErrColorScheme() *ColorScheme {
+	return &ColorScheme{enabled: s.colorErr}
 }
 
-func envColorEnabled(stdoutTTY bool) bool {
+// isTerminal asks the terminal driver. A file mode check is not enough:
+// /dev/null is a character device and is not a terminal.
+func isTerminal(f *os.File) bool {
+	return term.IsTerminal(int(f.Fd())) // #nosec G115 -- a file descriptor fits in int
+}
+
+func envColorEnabled(tty bool) bool {
 	if _, set := os.LookupEnv("NO_COLOR"); set {
 		return false
 	}
@@ -81,5 +92,5 @@ func envColorEnabled(stdoutTTY bool) bool {
 	if runtime.GOOS == "windows" {
 		return false
 	}
-	return stdoutTTY
+	return tty
 }

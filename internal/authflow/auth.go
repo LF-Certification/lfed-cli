@@ -193,7 +193,7 @@ func Token(ctx context.Context, c contexts.Context, store credstore.Store) (stri
 
 func printDeviceCodeInstructions(ios *iostreams.IOStreams, resp *oauth2.DeviceAuthResponse, openInBrowser bool) error {
 	w := ios.ErrOut
-	if _, err := fmt.Fprintf(w, "%s First copy your one-time code: %s\n", ios.ColorScheme().WarningIcon(), terminalSafeText(resp.UserCode)); err != nil {
+	if _, err := fmt.Fprintf(w, "%s First copy your one-time code: %s\n", ios.ErrColorScheme().WarningIcon(), terminalSafeText(resp.UserCode)); err != nil {
 		return err
 	}
 

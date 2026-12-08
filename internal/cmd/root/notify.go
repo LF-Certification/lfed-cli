@@ -34,7 +34,7 @@ func notifyUpdate(cmd *cobra.Command, f *cmdutil.Factory) {
 	if latest == "" {
 		return
 	}
-	cs := ios.ColorScheme()
+	cs := ios.ErrColorScheme()
 	fmt.Fprintf(ios.ErrOut, "A new release of lfed is available: %s → %s\nRun \"lfed update\" to install it.\n\n",
 		cs.Cyan(f.Version), cs.Cyan(latest))
 }

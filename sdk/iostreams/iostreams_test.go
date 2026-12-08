@@ -62,7 +62,7 @@ func TestColorSchemeWrapsOnlyWhenEnabled(t *testing.T) {
 	if off.Red("a") != "a" || off.SuccessIcon() != "✓" || off.FailureIcon() != "X" || off.WarningIcon() != "!" {
 		t.Fatal("disabled scheme must not add escapes")
 	}
-	on := (&IOStreams{colorEnabled: true}).ColorScheme()
+	on := (&IOStreams{colorOut: true}).ColorScheme()
 	if got := on.Bold("a"); got != "\x1b[1ma\x1b[0m" {
 		t.Fatalf("bold = %q", got)
 	}
@@ -71,5 +71,26 @@ func TestColorSchemeWrapsOnlyWhenEnabled(t *testing.T) {
 	}
 	if got := on.SuccessIcon(); got != "\x1b[32m✓\x1b[0m" {
 		t.Fatalf("success = %q", got)
+	}
+}
+
+func TestDevNullIsNotATerminal(t *testing.T) {
+	f, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if isTerminal(f) {
+		t.Fatalf("%s reported as a terminal", os.DevNull)
+	}
+}
+
+func TestErrColorSchemeFollowsStderr(t *testing.T) {
+	s := &IOStreams{colorErr: true}
+	if s.ColorScheme().Red("a") != "a" {
+		t.Fatal("stdout scheme took the stderr colour setting")
+	}
+	if s.ErrColorScheme().Red("a") != "\x1b[31ma\x1b[0m" {
+		t.Fatal("stderr scheme did not colour")
 	}
 }
