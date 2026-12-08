@@ -46,8 +46,11 @@ func helpTopics() []*cobra.Command {
 				    on stderr.
 
 				GITHUB_TOKEN, GH_TOKEN
-				    A token for ghcr.io. lfed also reads the Docker config and
-				    "gh auth token". The token MUST have the read:packages scope.
+				    A token for ghcr.io. The token MUST have the read:packages
+				    scope. lfed sends the first credential that it finds in
+				    this order: the Docker config, GITHUB_TOKEN, GH_TOKEN,
+				    "gh auth token". lfed does not try the next one when
+				    ghcr.io rejects the first.
 				    "lfed update" and the check for a newer release send the
 				    token to the GitHub API, which limits requests without one.
 

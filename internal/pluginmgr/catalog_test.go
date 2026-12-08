@@ -233,13 +233,13 @@ func TestCatalogSourceConfigSignerScope(t *testing.T) {
 	}
 	for _, c := range cases {
 		for _, alias := range []string{"", DefaultCatalogAlias} {
-			ref, s, err := catalogSource(withConfig(c.cfg), c.opts, alias)
+			ref, s, _, err := catalogSource(withConfig(c.cfg), c.opts, alias)
 			if err != nil || ref != c.wantRef || s != c.want {
 				t.Errorf("%s (alias %q): ref=%q signer=%+v err=%v; want %q %+v", c.name, alias, ref, s, err, c.wantRef, c.want)
 			}
 		}
 	}
-	if _, _, err := catalogSource(withConfig(config.Catalog{Signer: config.CatalogSigner{Issuer: "https://x"}}), Options{}, ""); err == nil {
+	if _, _, _, err := catalogSource(withConfig(config.Catalog{Signer: config.CatalogSigner{Issuer: "https://x"}}), Options{}, ""); err == nil {
 		t.Error("half-set config signer accepted")
 	}
 }
@@ -258,23 +258,23 @@ func TestCatalogSourceAlias(t *testing.T) {
 	}
 	// The flag and the variable override the default catalog only.
 	t.Setenv("LFED_CATALOG", "/elsewhere.json")
-	ref, s, err := catalogSource(f, Options{Catalog: "/flag.json"}, "acme")
+	ref, s, _, err := catalogSource(f, Options{Catalog: "/flag.json"}, "acme")
 	if err != nil || ref != "registry.example/acme/catalog:latest" || s != (Signer{Issuer: custom.Issuer, Identity: custom.Identity}) {
 		t.Errorf("acme: ref=%q signer=%+v err=%v", ref, s, err)
 	}
-	if ref, _, err := catalogSource(f, Options{}, "team"); err != nil || ref != "/srv/team/catalog.json" {
+	if ref, _, _, err := catalogSource(f, Options{}, "team"); err != nil || ref != "/srv/team/catalog.json" {
 		t.Errorf("file catalog without signer: ref=%q err=%v", ref, err)
 	}
-	if _, _, err := catalogSource(f, Options{}, "unsigned"); err == nil || !strings.Contains(err.Error(), "--allow-unsigned") {
+	if _, _, _, err := catalogSource(f, Options{}, "unsigned"); err == nil || !strings.Contains(err.Error(), "--allow-unsigned") {
 		t.Errorf("OCI catalog without signer: err = %v", err)
 	}
-	if _, s, err := catalogSource(f, Options{AllowUnsigned: true}, "unsigned"); err != nil || s != (Signer{}) {
+	if _, s, _, err := catalogSource(f, Options{AllowUnsigned: true}, "unsigned"); err != nil || s != (Signer{}) {
 		t.Errorf("OCI catalog without signer, --allow-unsigned: signer=%+v err=%v", s, err)
 	}
-	if _, _, err := catalogSource(f, Options{}, "half"); err == nil || !strings.Contains(err.Error(), "catalogs.half.signer") {
+	if _, _, _, err := catalogSource(f, Options{}, "half"); err == nil || !strings.Contains(err.Error(), "catalogs.half.signer") {
 		t.Errorf("half-set alias signer: err = %v", err)
 	}
-	if _, _, err := catalogSource(f, Options{}, "missing"); err == nil || !strings.Contains(err.Error(), `no plugin catalog "missing"`) {
+	if _, _, _, err := catalogSource(f, Options{}, "missing"); err == nil || !strings.Contains(err.Error(), `no plugin catalog "missing"`) {
 		t.Errorf("unknown alias: err = %v", err)
 	}
 }

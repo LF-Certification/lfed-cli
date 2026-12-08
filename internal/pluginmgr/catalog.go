@@ -178,7 +178,9 @@ func (e CatalogEntry) validate() error {
 	return nil
 }
 
-// catalogSource returns the catalog location and its expected signer.
+// catalogSource returns the catalog location, its expected signer, and
+// the origin of the location: "--catalog", "LFED_CATALOG", "config.yaml"
+// or "built-in".
 //
 // For the default catalog (alias "" or "default") the location precedence
 // is: --catalog, LFED_CATALOG, config.yaml catalogs.default.ref, built-in
@@ -189,12 +191,11 @@ func (e CatalogEntry) validate() error {
 // Any other alias MUST be a key of config.yaml catalogs. Its ref is the
 // location. An OCI ref needs the configured signer unless
 // opts.AllowUnsigned is set.
-func catalogSource(f *cmdutil.Factory, opts Options, alias string) (string, Signer, error) {
+func catalogSource(f *cmdutil.Factory, opts Options, alias string) (ref string, s Signer, origin string, err error) {
 	var cfg *config.Config
 	if f.Config != nil {
-		var err error
 		if cfg, err = f.Config(); err != nil {
-			return "", Signer{}, err
+			return "", Signer{}, "", err
 		}
 	}
 	if alias != "" && alias != DefaultCatalogAlias {
@@ -203,37 +204,37 @@ func catalogSource(f *cmdutil.Factory, opts Options, alias string) (string, Sign
 			c = cfg.Catalogs[alias]
 		}
 		if c.Ref == "" {
-			return "", Signer{}, fmt.Errorf("no plugin catalog %q in config.yaml catalogs; add it with \"lfed plugin catalog add %s <ref>\"", alias, alias)
+			return "", Signer{}, "", fmt.Errorf("no plugin catalog %q in config.yaml catalogs; add it with \"lfed plugin catalog add %s <ref>\"", alias, alias)
 		}
 		if err := checkSigner(alias, c.Signer); err != nil {
-			return "", Signer{}, err
+			return "", Signer{}, "", err
 		}
 		if c.Signer.IsZero() && !CatalogIsFile(c.Ref) && !opts.AllowUnsigned {
-			return "", Signer{}, fmt.Errorf("plugin catalog %s has no signer in config.yaml; set catalogs.%s.signer or pass --allow-unsigned", alias, alias)
+			return "", Signer{}, "", fmt.Errorf("plugin catalog %s has no signer in config.yaml; set catalogs.%s.signer or pass --allow-unsigned", alias, alias)
 		}
-		return c.Ref, Signer{Issuer: c.Signer.Issuer, Identity: c.Signer.Identity}, nil
+		return c.Ref, Signer{Issuer: c.Signer.Issuer, Identity: c.Signer.Identity}, "config.yaml", nil
 	}
-	ref := opts.Catalog
+	ref, origin = opts.Catalog, "--catalog"
 	if ref == "" {
-		ref = os.Getenv("LFED_CATALOG")
+		ref, origin = os.Getenv("LFED_CATALOG"), "LFED_CATALOG"
 	}
-	s := Signer{Issuer: DefaultCatalogIssuer, Identity: DefaultCatalogIdentity}
+	s = Signer{Issuer: DefaultCatalogIssuer, Identity: DefaultCatalogIdentity}
 	if cfg != nil {
 		c := cfg.Catalogs[DefaultCatalogAlias]
 		if ref == "" {
-			ref = c.Ref
+			ref, origin = c.Ref, "config.yaml"
 		}
 		if err := checkSigner(DefaultCatalogAlias, c.Signer); err != nil {
-			return "", Signer{}, err
+			return "", Signer{}, "", err
 		}
 		if !c.Signer.IsZero() && (c.Ref == "" || ref == c.Ref) {
 			s = Signer{Issuer: c.Signer.Issuer, Identity: c.Signer.Identity}
 		}
 	}
 	if ref == "" {
-		ref = DefaultCatalog
+		ref, origin = DefaultCatalog, "built-in"
 	}
-	return ref, s, nil
+	return ref, s, origin, nil
 }
 
 func checkSigner(alias string, s config.CatalogSigner) error {
@@ -270,7 +271,7 @@ func CatalogIsFile(ref string) bool {
 // catalog signer unless opts.AllowUnsigned is set. Verified catalogs are
 // cached by digest.
 func loadCatalog(ctx context.Context, f *cmdutil.Factory, opts Options, alias string) (*Catalog, string, error) {
-	ref, s, err := catalogSource(f, opts, alias)
+	ref, s, _, err := catalogSource(f, opts, alias)
 	if err != nil {
 		return nil, "", err
 	}
@@ -312,7 +313,7 @@ func fetchCatalog(ctx context.Context, ref string, s Signer, allowUnsigned bool)
 	}
 	desc, data, err := fetchReference(ctx, repo, parsed.Reference)
 	if err != nil {
-		return nil, ociError(ref, err)
+		return nil, ociError(repo, ref, err)
 	}
 	if desc.MediaType != ocispec.MediaTypeImageManifest {
 		return nil, fmt.Errorf("%s is %s; expected an OCI image manifest", ref, desc.MediaType)

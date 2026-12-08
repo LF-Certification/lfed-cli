@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
@@ -62,6 +63,21 @@ func (e *NoReleaseError) Error() string {
 	return fmt.Sprintf("no release of %s supports lfed %s; newest is %s (requires %s)", e.Ref, e.Running, e.Newest, e.Requires)
 }
 
+// registryClient is the HTTP client of one repository. It records the
+// credential that it sent. ociError names that credential.
+type registryClient struct {
+	*auth.Client
+
+	// sent is nil until the registry asks for a credential.
+	sent atomic.Pointer[sentCredential]
+}
+
+// sentCredential describes the credential that a repository sent.
+type sentCredential struct {
+	Source      CredentialSource
+	FineGrained bool
+}
+
 func ociRepository(src Source) (*remote.Repository, error) {
 	repo, err := remote.NewRepository(src.Ref)
 	if err != nil {
@@ -70,7 +86,8 @@ func ociRepository(src Source) (*remote.Repository, error) {
 	repo.PlainHTTP = plainHTTP(repo.Reference.Registry)
 
 	repo.ReferrerListMaxPages = maxReferrerPages
-	repo.Client = &auth.Client{
+	rc := &registryClient{}
+	rc.Client = &auth.Client{
 		Client: &http.Client{Transport: retry.NewTransport(&http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
@@ -78,10 +95,26 @@ func ociRepository(src Source) (*remote.Repository, error) {
 			ResponseHeaderTimeout: 30 * time.Second,
 			ForceAttemptHTTP2:     true,
 		})},
-		Cache:      auth.NewCache(),
-		Credential: credential,
+		Cache: auth.NewCache(),
+		Credential: func(ctx context.Context, hostport string) (auth.Credential, error) {
+			c, source := resolveCredential(ctx, hostport)
+			rc.sent.Store(&sentCredential{Source: source, FineGrained: fineGrained(hostport, c)})
+			return c, nil
+		},
 	}
+	repo.Client = rc
 	return repo, nil
+}
+
+// credentialSent describes the credential that repo sent. The zero value
+// means that repo sent none.
+func credentialSent(repo *remote.Repository) sentCredential {
+	if rc, ok := repo.Client.(*registryClient); ok {
+		if sent := rc.sent.Load(); sent != nil {
+			return *sent
+		}
+	}
+	return sentCredential{}
 }
 
 func plainHTTP(hostport string) bool {
@@ -119,7 +152,7 @@ func resolveOCI(ctx context.Context, repo *remote.Repository, src Source, runnin
 		return nil
 	})
 	if err != nil {
-		return resolved{}, ociError(src.Ref, err)
+		return resolved{}, ociError(repo, src.Ref, err)
 	}
 	sort.Sort(sort.Reverse(semver.Collection(versions)))
 	notFound := &NoReleaseError{Ref: src.Ref, Running: running}
@@ -144,7 +177,7 @@ func fetchIndex(ctx context.Context, repo *remote.Repository, reference string) 
 	ref := repoRef(repo, reference)
 	desc, data, err := fetchReference(ctx, repo, reference)
 	if err != nil {
-		return ocispec.Descriptor{}, ocispec.Index{}, ociError(ref, err)
+		return ocispec.Descriptor{}, ocispec.Index{}, ociError(repo, ref, err)
 	}
 	if desc.MediaType != ocispec.MediaTypeImageIndex {
 		return ocispec.Descriptor{}, ocispec.Index{}, fmt.Errorf("%s is %s; expected an OCI index", ref, desc.MediaType)
@@ -188,7 +221,7 @@ func pullOCI(ctx context.Context, repo *remote.Repository, idx ocispec.Index, na
 	}
 	data, err := content.FetchAll(ctx, repo.Manifests(), *platform)
 	if err != nil {
-		return sdkplugin.Manifest{}, ociError(ref, err)
+		return sdkplugin.Manifest{}, ociError(repo, ref, err)
 	}
 	var m ocispec.Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -216,7 +249,7 @@ func pullOCI(ctx context.Context, repo *remote.Repository, idx ocispec.Index, na
 	}
 	rc, err := repo.Blobs().Fetch(ctx, *layer)
 	if err != nil {
-		return sdkplugin.Manifest{}, ociError(ref, err)
+		return sdkplugin.Manifest{}, ociError(repo, ref, err)
 	}
 	defer rc.Close()
 	vr := content.NewVerifyReader(rc, *layer)
@@ -324,20 +357,75 @@ func extractBinary(r io.Reader, want, dst string) error {
 	return err
 }
 
-func ociError(ref string, err error) error {
+func ociError(repo *remote.Repository, ref string, err error) error {
+	sent := credentialSent(repo)
+	denied := &DeniedError{
+		Host: repo.Reference.Registry, Ref: ref, Status: http.StatusUnauthorized,
+		Sent: sent.Source, FineGrained: sent.FineGrained,
+	}
+	// A registry that asks for Basic authentication gets no second request
+	// when lfed holds no credential. The auth client returns this error.
+	if errors.Is(err, auth.ErrBasicCredentialNotFound) {
+		return denied
+	}
 	var resp *errcode.ErrorResponse
 	if errors.As(err, &resp) {
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			host := resp.URL.Host
-			hint := fmt.Sprintf(`run "docker login %s"`, host)
-			if host == "ghcr.io" {
-				hint = `run "gh auth refresh -s read:packages" or "docker login ghcr.io"`
-			}
-			return fmt.Errorf("%s denied access to %s; %s", host, ref, hint)
+			denied.Status = resp.StatusCode
+			return denied
 		case http.StatusNotFound:
 			return fmt.Errorf("%s not found", ref)
 		}
 	}
 	return fmt.Errorf("%s: %w", ref, err)
+}
+
+// DeniedError reports a registry that answered 401 or 403. Sent is the
+// source of the credential that lfed sent.
+type DeniedError struct {
+	Host, Ref string
+	Status    int
+	Sent      CredentialSource
+
+	// FineGrained is true when lfed sent a GitHub fine-grained personal
+	// access token. GitHub Packages accepts classic tokens only.
+	FineGrained bool
+}
+
+func (e *DeniedError) Error() string {
+	switch {
+	case e.Sent == CredentialNone:
+		return fmt.Sprintf("%s denied access to %s; lfed sent no credential; %s", e.Host, e.Ref, e.Fix())
+	case e.FineGrained:
+		return fmt.Sprintf("%s denied access to %s with %s; the token is a fine-grained personal access token and GitHub Packages accepts classic tokens only; %s",
+			e.Host, e.Ref, e.Sent, e.Fix())
+	}
+	return fmt.Sprintf("%s denied access to %s with %s; %s", e.Host, e.Ref, e.Sent, e.Fix())
+}
+
+// Fix states the action that replaces the rejected credential. The action
+// depends on the source: lfed sends the first credential in
+// credentialOrder and does not try the next source.
+func (e *DeniedError) Fix() string {
+	if e.FineGrained {
+		return ClassicTokenFix(e.Sent, e.Host)
+	}
+	github := e.Host == defaultRegistryHost
+	switch e.Sent {
+	case CredentialNone:
+		if github {
+			return fmt.Sprintf(`run "gh auth login -s read:packages" or "docker login %s"`, e.Host)
+		}
+		return fmt.Sprintf(`run "docker login %s"`, e.Host)
+	case CredentialDocker:
+		fix := fmt.Sprintf(`run "docker login %s" again`, e.Host)
+		if github {
+			fix += fmt.Sprintf(`, or run "docker logout %s" to use GITHUB_TOKEN, GH_TOKEN or "gh auth token"`, e.Host)
+		}
+		return fix
+	case CredentialGH:
+		return `run "gh auth refresh -s read:packages"; the account MUST also have access to the package`
+	}
+	return "the token MUST be valid and MUST have the read:packages scope and access to the package"
 }
