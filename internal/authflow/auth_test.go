@@ -427,8 +427,10 @@ func TestTokenConcurrentRefreshOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	tokens := make([]string, 2)
 	errs := make([]error, 2)
-	for i := range 2 {
-		store := newStore(t, dir)
+	// newStore resets the keyring mock, which is process-global. Build both
+	// stores before a goroutine reads the keyring.
+	stores := []credstore.Store{newStore(t, dir), newStore(t, dir)}
+	for i, store := range stores {
 		wg.Go(func() { tokens[i], errs[i] = Token(context.Background(), c, store) })
 	}
 	wg.Wait()
