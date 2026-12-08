@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 type entry struct{ name, body string }
@@ -204,6 +206,23 @@ func TestUpdateThroughSymlink(t *testing.T) {
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("the symlink was replaced: %v %v", info, err)
 	}
+}
+
+// LFED_NO_SELF_UPDATE disables Update. It refuses before it contacts
+// GitHub and leaves the binary alone.
+func TestUpdateDisabled(t *testing.T) {
+	r, c := newRelease(t, "0.2.0", "new")
+	exe := installed(t)
+	t.Setenv(NoSelfUpdateEnv, "1")
+	_, err := c.Update(context.Background(), Options{Running: "0.1.0", Executable: exe})
+	var ce *clierr.Error
+	if !errors.As(err, &ce) || ce.Code != clierr.Conflict || !strings.Contains(err.Error(), NoSelfUpdateEnv) {
+		t.Errorf("Update = %v, want a CONFLICT error that names %s", err, NoSelfUpdateEnv)
+	}
+	if got := r.seen(""); len(got) != 0 {
+		t.Errorf("requests = %v, want none", got)
+	}
+	assertBinary(t, exe, "old")
 }
 
 func TestUpdateRejectsBadRelease(t *testing.T) {

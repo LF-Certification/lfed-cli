@@ -115,6 +115,17 @@ func releaseVersion(v string) (*semver.Version, error) {
 	return parsed, nil
 }
 
+// NoSelfUpdateEnv disables "lfed update" and the notice for a newer
+// release. A package manager that owns the binary sets it in a wrapper:
+// the Nix store is read-only. LFED_NO_UPDATE_NOTIFIER silences the notice
+// alone and leaves "lfed update" enabled.
+const NoSelfUpdateEnv = "LFED_NO_SELF_UPDATE"
+
+// Disabled reports whether NoSelfUpdateEnv is set.
+func Disabled() bool {
+	return os.Getenv(NoSelfUpdateEnv) != ""
+}
+
 // Update installs the release that opts selects over opts.Executable. With
 // no opts.Version it installs the newest release when that is newer than
 // the running version. With opts.Version it installs that release, older
@@ -124,6 +135,9 @@ func (c *Client) Update(ctx context.Context, opts Options) (Result, error) {
 	running, err := releaseVersion(opts.Running)
 	if err != nil {
 		return r, err
+	}
+	if Disabled() {
+		return r, clierr.Errorf(clierr.Conflict, "%s disables \"lfed update\". Update lfed with the package manager that installed it.", NoSelfUpdateEnv)
 	}
 	var target *semver.Version
 	if opts.Version == "" {

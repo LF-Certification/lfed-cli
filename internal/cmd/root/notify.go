@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
+	"go.ed.linuxfoundation.org/lfed/internal/selfupdate"
 	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
@@ -16,13 +17,13 @@ import (
 // It runs before the command, not after: a plugin command replaces the lfed
 // process, so no code runs after it. It prints only to a person: stdout and
 // stderr MUST be terminals, the result MUST NOT be JSON, and --quiet MUST
-// NOT be set. LFED_NO_UPDATE_NOTIFIER or CI disables it.
+// NOT be set. LFED_NO_UPDATE_NOTIFIER, LFED_NO_SELF_UPDATE or CI disables it.
 //
 // Help and shell completion MUST work without network access. Auth status
 // MUST NOT write to disk, not even the last-update-check timestamp.
 func notifyUpdate(cmd *cobra.Command, f *cmdutil.Factory) {
 	ios := f.IOStreams
-	if !ios.IsStdoutTTY() || !ios.IsStderrTTY() || os.Getenv("LFED_NO_UPDATE_NOTIFIER") != "" || os.Getenv("CI") != "" {
+	if !ios.IsStdoutTTY() || !ios.IsStderrTTY() || os.Getenv("LFED_NO_UPDATE_NOTIFIER") != "" || selfupdate.Disabled() || os.Getenv("CI") != "" {
 		return
 	}
 	if f.WantsJSON() || (f.Quiet && !f.Debug) || showsHelp(cmd) {

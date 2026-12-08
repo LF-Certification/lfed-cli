@@ -78,6 +78,11 @@ func helpTopics() []*cobra.Command {
 				    notice on stderr. --quiet and --json disable the check for
 				    one command. Help and shell completion do not run it.
 
+				LFED_NO_SELF_UPDATE
+				    Set to any value to disable "lfed update" and the check
+				    for a newer lfed release. A package manager that owns the
+				    binary sets it in a wrapper around lfed.
+
 				GITHUB_TOKEN, GH_TOKEN
 				    A token for ghcr.io. The token MUST have the read:packages
 				    scope. lfed sends the first credential that it finds in
