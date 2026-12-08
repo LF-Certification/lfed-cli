@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0] - 2026-12-08
+
+### Features
+
+- *(update)* Add the lfed update command and a new-release notifier
+
+### Refactor
+
+- *(sigverify)* Extract the Sigstore verifier from pluginmgr
+
+### Miscellaneous
+
+- *(deps)* Bump the go-deps group with 2 updates (#7)
+- *(deps)* Bump the github-actions group with 3 updates (#6)
+
 ## [0.2.0] - 2026-11-16
 
 ### Features
