@@ -12,7 +12,7 @@ usage:
   lfed-verify run <run-id> <label> -- <lfed args...>
                                          run bin/lfed isolated, record cmd/stdout/stderr/exit
   lfed-verify tty <run-id> <label> -- <lfed args...>
-                                         same, under a PTY via script(1), to see TTY-only lines
+                                         same, under a PTY via script(1), to see the aligned table with a header
   lfed-verify snapshot <run-id> <label>  record the plugin dir tree and every lfed-plugin.json
   lfed-verify cleanup <run-id>           remove scratch dirs; keep evidence
 EOF
@@ -91,7 +91,7 @@ doctor)
 	check "evidence dir exists" "[[ -d '$evidence_root/$id' ]]"
 	(
 		isolate "$id"
-		p="$("$repo/bin/lfed" plugin list -o json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' || echo error)"
+		p="$("$repo/bin/lfed" plugin list --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' || echo error)"
 		echo "info isolated plugin list has $p plugin(s) in $LFED_PLUGIN_DIR"
 	)
 	[[ $ok == 1 ]] && echo "doctor: ok" || { echo "doctor: FAIL"; exit 1; }

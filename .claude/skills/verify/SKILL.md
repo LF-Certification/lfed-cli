@@ -40,11 +40,13 @@ Read-only. Checks `bin/lfed` runs, no `.go` file under `cmd`, `internal`, or `sd
 .claude/skills/verify/lfed-verify snapshot <run-id> <label>
 ```
 
-- `run` executes `bin/lfed <args>` with stdin from `/dev/null` and stdout to a file, so stdout is not a TTY. It prints and records the command, stdout, stderr, and exit code.
-- `tty` runs the same command under a PTY with `script -qefc` from util-linux. Use it to observe lines lfed prints only to a terminal: `plugin install` and `plugin remove` print their `✓ Installed plugin ...` and `✓ Removed plugin ...` lines only when stdout is a TTY. Under `tty`, stdout and stderr arrive merged in `stdout`, with ANSI colors and CRLF line ends.
+- `run` executes `bin/lfed <args>` with stdin from `/dev/null` and stdout to a file, so stdout is not a terminal. lfed then prints a list as one record per line, tab-separated, with no header, and a single-record view such as `plugin info` as `KEY<TAB>value` lines. An empty list prints nothing on stdout. `run` prints and records the command, stdout, stderr, and exit code.
+- `tty` runs the same command under a PTY with `script -qefc` from util-linux. Use it to observe the table a user sees on a terminal: a header row and aligned columns. Under `tty`, stdout and stderr arrive merged in `stdout`, with ANSI colors and CRLF line ends.
 - `snapshot` records the isolated plugin dir tree and every `<name>/lfed-plugin.json`.
 
-Without a TTY, `plugin install` succeeds silently. Prove success with all three of the exit code, `plugin list -o json`, and a `snapshot` showing `<name>/lfed-<name>` and `<name>/lfed-plugin.json`.
+A command that changes state prints a one-line receipt on stderr, with or without a terminal, and nothing on stdout: `installed <name> <version> from <source>`, `removed plugin <name>`, `plugin <name> is not installed (unchanged)`. `--quiet` suppresses the receipt. With `--json` the receipt is not printed and stdout carries a JSON result. A receipt is not proof. Prove an install with all three of the exit code, `plugin list --json`, and a `snapshot` showing `<name>/lfed-<name>` and `<name>/lfed-plugin.json`.
+
+An error is `lfed: <message>` on stderr, then a second line `run: <command>` when a command fixes it. With `--json` an error is one JSON line on stderr: `{"error":{"code":"NOT_FOUND","message":"...","run":"..."}}`. Exit codes: `0` ok, `1` general error, `2` usage, `3` auth, `4` not found, `5` conflict, `6` untrusted, `130` SIGINT, `143` SIGTERM. A plugin's own exit code passes through.
 
 Labels become evidence subdirectories. Use `<feature>-<step>`, for example `install-path-list`.
 
@@ -55,7 +57,7 @@ Evidence lives at `.verify-evidence/<run-id>/` in the repo root, which `.gitigno
 Proof standards:
 
 - Drive the CLI as a user types it. No calls into Go packages, no hand-written plugin dirs.
-- Capture the action and the resulting state. An install proof is the install's exit code plus a second, read-only view: `plugin list -o json` and a snapshot, and ideally running the plugin.
+- Capture the action and the resulting state. An install proof is the install's exit code plus a second, read-only view: `plugin list --json` and a snapshot, and ideally running the plugin.
 - A failing journey is a result. Record it with its stderr and exit code; never loosen the expected outcome to make it pass.
 - Networked journeys hit ghcr.io and the Sigstore TUF root for real. Do not swap in `--allow-unsigned` to get past a verify failure; that skips the check under test.
 

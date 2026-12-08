@@ -12,14 +12,15 @@ This directory is the maintained source for verifying lfed plugin management fro
 ## Driving conventions
 
 - Every command below is literal and runs as `lfed-verify run <run-id> <label> -- <args>`. `lfed-verify` means `.claude/skills/verify/lfed-verify`.
-- Use `-o json` for every assertion on list or upgrade output. The table output is for humans.
-- Use `lfed-verify tty` only to observe TTY-only lines. Use `run` for everything else.
+- Use `--json` for every assertion on list or upgrade output. Without it, `run` records tab-separated lines with no header, and an empty list records an empty stdout.
+- Use `lfed-verify tty` only to observe the aligned table with a header that a terminal shows. Use `run` for everything else.
+- A command that changes state prints its receipt on stderr and nothing on stdout. Assert the receipt on the recorded `stderr`.
 - Start a new run id per journey when a journey needs an empty plugin dir, or remove what the previous journey installed.
 
 ## Proof and skip reporting
 
 - Each step's proof is the recorded `cmd`, `stdout`, `stderr`, and `exit`, plus a `snapshot` after any mutation.
-- A mutation is proven only with a read-only second view: `plugin list -o json`, a snapshot, or running the plugin.
+- A mutation is proven only with a read-only second view: `plugin list --json`, a snapshot, or running the plugin.
 - Report a networked journey that could not reach the network as unproven, with the stderr. Never report it as verified through the local-path journey.
 
 ## Feature entry contract
@@ -31,6 +32,6 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Install a plugin](./plugin-install.md) covers local path, catalog name, file catalog, OCI ref, reinstall, bad sources, and several arguments in one command. Primary feature.
 - [List plugins](./plugin-list.md) covers the JSON and table views that prove an install landed.
 - [Run an installed plugin](./plugin-run.md) covers dispatch of `lfed <name>` to the plugin binary.
-- [Remove a plugin](./plugin-remove.md) covers removal and the not-installed error.
+- [Remove a plugin](./plugin-remove.md) covers removal, the unchanged outcome for a name that is not installed, and the JSON result.
 - [Upgrade plugins](./plugin-upgrade.md) covers the dry-run plan and the local-plugin note.
 - [Show plugin provenance](./plugin-info.md) covers `plugin info` for path, signed catalog, and unrecorded installs, its JSON keys against `plugin search`, and the not-installed error.
