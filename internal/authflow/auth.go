@@ -20,16 +20,20 @@ import (
 
 	"go.ed.linuxfoundation.org/lfed/internal/contexts"
 	"go.ed.linuxfoundation.org/lfed/internal/credstore"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 )
 
 var Scopes = []string{"openid", "email", "profile", "offline_access"}
 
-var ErrNotLoggedIn = errors.New(`not logged in; run "lfed auth login"`)
+const loginCommand = "lfed auth login"
 
-var ErrSessionExpired = errors.New(`session expired or revoked; run "lfed auth login"`)
-
-var ErrNoRefreshToken = errors.New(`no refresh token stored; run "lfed auth login"`)
+// These errors exit 3. "lfed auth login" corrects each of them.
+var (
+	ErrNotLoggedIn    error = clierr.New(clierr.AuthRequired, "not logged in").WithRun(loginCommand)
+	ErrSessionExpired error = clierr.New(clierr.AuthRequired, "the session is expired or revoked").WithRun(loginCommand)
+	ErrNoRefreshToken error = clierr.New(clierr.AuthRequired, "the access token is expired and lfed holds no refresh token").WithRun(loginCommand)
+)
 
 const httpTimeout = 30 * time.Second
 
@@ -146,6 +150,42 @@ func Logout(ctx context.Context, store credstore.Store) error {
 		return fmt.Errorf("delete credentials: %w", err)
 	}
 	return nil
+}
+
+// Session is the login that lfed holds for a context.
+type Session struct {
+	// Claims is the zero value when the stored access token does not decode.
+	Claims  Claims
+	Backend credstore.Backend
+
+	// AccessTokenValid is false for an expired access token. The next
+	// command that needs a token refreshes it.
+	AccessTokenValid bool
+}
+
+// Inspect reads the stored login. It does not contact the login service
+// and does not write to the store, so "lfed auth status" changes nothing.
+// It returns ErrNotLoggedIn with no stored login, and ErrNoRefreshToken
+// when the access token is expired and no refresh token can replace it.
+func Inspect(store credstore.Store) (Session, error) {
+	creds, backend, err := store.LoadCredentials()
+	if errors.Is(err, credstore.ErrNotFound) {
+		return Session{}, ErrNotLoggedIn
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	s := Session{Backend: backend, AccessTokenValid: creds.ValidAccessToken()}
+	if !s.AccessTokenValid && creds.RefreshToken == "" {
+		return Session{}, ErrNoRefreshToken
+	}
+	if claims, err := DecodeClaims(creds.AccessToken); err == nil {
+		s.Claims = claims
+	}
+	if s.Claims.Expiry.IsZero() {
+		s.Claims.Expiry = creds.AccessTokenExpiry
+	}
+	return s, nil
 }
 
 func Token(ctx context.Context, c contexts.Context, store credstore.Store) (string, error) {

@@ -58,11 +58,13 @@ func TestColorRulePrecedence(t *testing.T) {
 }
 
 func TestColorSchemeWrapsOnlyWhenEnabled(t *testing.T) {
-	off := (&IOStreams{}).ColorScheme()
+	plain, _, _, _ := Test()
+	off := plain.ColorScheme()
 	if off.Red("a") != "a" || off.SuccessIcon() != "✓" || off.FailureIcon() != "X" || off.WarningIcon() != "!" {
 		t.Fatal("disabled scheme must not add escapes")
 	}
-	on := (&IOStreams{colorOut: true}).ColorScheme()
+	plain.SetColorEnabled(true)
+	on := plain.ColorScheme()
 	if got := on.Bold("a"); got != "\x1b[1ma\x1b[0m" {
 		t.Fatalf("bold = %q", got)
 	}
@@ -80,17 +82,29 @@ func TestDevNullIsNotATerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if isTerminal(f) {
+	if IsTerminal(f) {
 		t.Fatalf("%s reported as a terminal", os.DevNull)
 	}
 }
 
-func TestErrColorSchemeFollowsStderr(t *testing.T) {
-	s := &IOStreams{colorErr: true}
+func TestColorFollowsEachStreamAndTheEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no colour on windows")
+	}
+	for _, k := range []string{"NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	t.Setenv("TERM", "xterm")
+	s := &IOStreams{stderrTTY: true}
 	if s.ColorScheme().Red("a") != "a" {
-		t.Fatal("stdout scheme took the stderr colour setting")
+		t.Fatal("stdout is not a terminal but its scheme colours")
 	}
 	if s.ErrColorScheme().Red("a") != "\x1b[31ma\x1b[0m" {
-		t.Fatal("stderr scheme did not colour")
+		t.Fatal("stderr is a terminal but its scheme does not colour")
+	}
+	t.Setenv("NO_COLOR", "1")
+	if s.ErrColorScheme().Red("a") != "a" {
+		t.Fatal("NO_COLOR set after construction did not apply")
 	}
 }

@@ -5,8 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 func writeScript(t *testing.T, body string) string {
@@ -29,11 +30,23 @@ func TestTokenReexecsHost(t *testing.T) {
 	}
 }
 
-func TestTokenReportsChildStderr(t *testing.T) {
+func TestTokenKeepsTheHostErrorCodeAndCommand(t *testing.T) {
+	t.Setenv("LFED_REEXEC", writeScript(t, `printf 'lfed: not logged in to dev\nrun: lfed auth login\n' >&2; exit 3`))
+	_, err := Token(context.Background())
+	if err == nil || err.Error() != "not logged in to dev" {
+		t.Fatalf("got %v", err)
+	}
+	if clierr.CodeOf(err) != clierr.AuthRequired || clierr.RunOf(err) != "lfed auth login" {
+		t.Fatalf("code %s run %q", clierr.CodeOf(err), clierr.RunOf(err))
+	}
+}
+
+// An lfed before 0.5 exits 1 and puts the command in the message.
+func TestTokenReportsOldHostStderr(t *testing.T) {
 	t.Setenv("LFED_REEXEC", writeScript(t, `echo 'lfed: not logged in; run "lfed auth login"' >&2; exit 1`))
 	_, err := Token(context.Background())
-	if err == nil || !strings.Contains(err.Error(), `run "lfed auth login"`) {
-		t.Fatalf("got %v", err)
+	if err == nil || err.Error() != `not logged in; run "lfed auth login"` || clierr.CodeOf(err) != clierr.General {
+		t.Fatalf("got %v (%s)", err, clierr.CodeOf(err))
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/config"
 	"go.ed.linuxfoundation.org/lfed/internal/sigverify"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 // The catalog is the list of plugins that a bare <name> can resolve to.
@@ -96,6 +97,8 @@ func (s Signer) expand(name, version string) string {
 	return r.Replace(s.Identity)
 }
 
+// CatalogNotFoundError reports a plugin that a catalog does not list. It
+// exits 4.
 type CatalogNotFoundError struct {
 	Name    string
 	Alias   string
@@ -108,6 +111,10 @@ func (e *CatalogNotFoundError) Error() string {
 	}
 	return fmt.Sprintf("plugin %q is not in the plugin catalog %s; use <catalog>/<name> for a plugin catalog in config.yaml, or pass a full OCI reference", e.Name, e.Catalog)
 }
+
+func (e *CatalogNotFoundError) ErrorCode() clierr.Code { return clierr.NotFound }
+
+func (e *CatalogNotFoundError) FixCommand() string { return "lfed plugin search " + e.Name }
 
 func (c *Catalog) Lookup(name string) (CatalogEntry, bool) {
 	for _, e := range c.Plugins {
@@ -204,7 +211,8 @@ func catalogSource(f *cmdutil.Factory, opts Options, alias string) (ref string, 
 			c = cfg.Catalogs[alias]
 		}
 		if c.Ref == "" {
-			return "", Signer{}, "", fmt.Errorf("no plugin catalog %q in config.yaml catalogs; add it with \"lfed plugin catalog add %s <ref>\"", alias, alias)
+			return "", Signer{}, "", clierr.Errorf(clierr.NotFound, "no plugin catalog %q in config.yaml", alias).
+				WithRun(fmt.Sprintf("lfed plugin catalog add %s <ref>", alias))
 		}
 		if err := checkSigner(alias, c.Signer); err != nil {
 			return "", Signer{}, "", err

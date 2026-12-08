@@ -21,6 +21,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	sdkplugin "go.ed.linuxfoundation.org/lfed/sdk/plugin"
 )
 
@@ -102,8 +103,8 @@ func checkCatalogReplace(src Source) error {
 		return nil
 	}
 	if p.Source.Type == SourceCatalog && p.Source.Catalog != src.Catalog {
-		return fmt.Errorf("plugin %q is installed from plugin catalog %s; run \"lfed plugin remove %s\" to install it from plugin catalog %s",
-			src.Name(), CatalogLabel(p.Source.Catalog), src.Name(), CatalogLabel(src.Catalog))
+		return clierr.Errorf(clierr.Conflict, "plugin %q is installed from plugin catalog %s; remove it to install it from plugin catalog %s",
+			src.Name(), CatalogLabel(p.Source.Catalog), CatalogLabel(src.Catalog)).WithRun("lfed plugin remove " + src.Name())
 	}
 	return nil
 }
@@ -279,22 +280,25 @@ func fetchOCI(ctx context.Context, running string, repo *remote.Repository, src 
 	return fetched{Source: src, Manifest: m, Provenance: prov}, nil
 }
 
-func Remove(name string) error {
+// Remove deletes the plugin directory of name. It reports false, with no
+// error, when the plugin is not installed: the state that the caller asked
+// for holds already.
+func Remove(name string) (removed bool, err error) {
 	if !nameRe.MatchString(name) {
-		return &NotFoundError{Name: name}
+		return false, nil
 	}
 	dir, err := Dir()
 	if err != nil {
-		return err
+		return false, err
 	}
 	target := filepath.Join(dir, name)
 	if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
-		return &NotFoundError{Name: name}
+		return false, nil
 	}
 	if err := os.RemoveAll(target); err != nil {
-		return fmt.Errorf("remove plugin %q: %w", name, err)
+		return false, fmt.Errorf("remove plugin %q: %w", name, err)
 	}
-	return nil
+	return true, nil
 }
 
 func metadata(ctx context.Context, bin string) (sdkplugin.Manifest, error) {

@@ -24,6 +24,7 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 
 	"go.ed.linuxfoundation.org/lfed/internal/sigverify"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 const (
@@ -109,7 +110,7 @@ type Result struct {
 func releaseVersion(v string) (*semver.Version, error) {
 	parsed, err := semver.StrictNewVersion(v)
 	if err != nil || parsed.Prerelease() != "" {
-		return nil, fmt.Errorf("lfed %s is not a release build; \"lfed update\" replaces release builds only", v)
+		return nil, clierr.Errorf(clierr.Conflict, "lfed %s is not a release build; \"lfed update\" replaces release builds only", v)
 	}
 	return parsed, nil
 }
@@ -130,7 +131,7 @@ func (c *Client) Update(ctx context.Context, opts Options) (Result, error) {
 			return r, err
 		}
 	} else if target, err = semver.StrictNewVersion(strings.TrimPrefix(opts.Version, "v")); err != nil {
-		return r, fmt.Errorf("invalid version %q: %w", opts.Version, err)
+		return r, clierr.Errorf(clierr.Usage, "invalid version %q: %w", opts.Version, err)
 	}
 	r.To = target.String()
 	if target.Equal(running) || (opts.Version == "" && target.LessThan(running)) {
@@ -196,7 +197,7 @@ func (c *Client) fetchArchive(ctx context.Context, version string) ([]byte, erro
 	if err != nil {
 		var status *statusError
 		if errors.As(err, &status) && status.Code == http.StatusNotFound {
-			return nil, fmt.Errorf("release %s does not exist, or it has no %s: %w", tag, checksumsName, err)
+			return nil, clierr.Errorf(clierr.NotFound, "release %s does not exist, or it has no %s: %w", tag, checksumsName, err)
 		}
 		return nil, fmt.Errorf("release %s: %w", tag, err)
 	}
@@ -217,7 +218,7 @@ func (c *Client) fetchArchive(ctx context.Context, version string) ([]byte, erro
 	}
 	sum := sha256.Sum256(archive)
 	if got := hex.EncodeToString(sum[:]); got != want {
-		return nil, fmt.Errorf("release %s: checksum mismatch for %s: expected %s, got %s", tag, archiveName, want, got)
+		return nil, clierr.Errorf(clierr.Untrusted, "release %s: checksum mismatch for %s: expected %s, got %s", tag, archiveName, want, got)
 	}
 	return archive, nil
 }
@@ -261,7 +262,7 @@ func (c *Client) do(req *http.Request, limit int64) ([]byte, error) {
 func verifyChecksums(ctx context.Context, checksums, bundleJSON []byte, tag string) error {
 	var b bundle.Bundle
 	if err := b.UnmarshalJSON(bundleJSON); err != nil {
-		return fmt.Errorf("parse %s: %w", bundleName, err)
+		return clierr.Errorf(clierr.Untrusted, "parse %s: %w", bundleName, err)
 	}
 	sum := sha256.Sum256(checksums)
 	_, err := sigverify.Verify(ctx, []*bundle.Bundle{&b}, sum[:], SignerIdentity(tag))

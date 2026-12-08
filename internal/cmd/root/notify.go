@@ -3,28 +3,35 @@ package root
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
-	"go.ed.linuxfoundation.org/lfed/sdk/output"
+	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
 // notifyUpdate prints a notice on stderr when a newer release exists.
 //
 // It runs before the command, not after: a plugin command replaces the lfed
 // process, so no code runs after it. It prints only to a person: stdout and
-// stderr MUST be terminals and the output MUST NOT be structured.
-// LFED_NO_UPDATE_NOTIFIER disables it.
+// stderr MUST be terminals, the result MUST NOT be JSON, and --quiet MUST
+// NOT be set. LFED_NO_UPDATE_NOTIFIER or CI disables it.
+//
+// Help and shell completion MUST work without network access. Auth status
+// MUST NOT write to disk, not even the last-update-check timestamp.
 func notifyUpdate(cmd *cobra.Command, f *cmdutil.Factory) {
 	ios := f.IOStreams
-	if !ios.IsStdoutTTY() || !ios.IsStderrTTY() || os.Getenv("LFED_NO_UPDATE_NOTIFIER") != "" {
+	if !ios.IsStdoutTTY() || !ios.IsStderrTTY() || os.Getenv("LFED_NO_UPDATE_NOTIFIER") != "" || os.Getenv("CI") != "" {
 		return
 	}
-	if mode, err := output.ParseMode(f.OutputFlag); err != nil || mode.Structured() || f.JQ != "" {
+	if f.WantsJSON() || (f.Quiet && !f.Debug) || showsHelp(cmd) {
 		return
 	}
 	if cmd.Name() == "update" && cmd.Parent() == cmd.Root() {
+		return
+	}
+	if cmd.Name() == "status" && cmd.HasParent() && cmd.Parent().Name() == "auth" {
 		return
 	}
 	latest, err := f.Updater.NewerRelease(cmd.Context(), f.Version)
@@ -37,4 +44,14 @@ func notifyUpdate(cmd *cobra.Command, f *cmdutil.Factory) {
 	cs := ios.ErrColorScheme()
 	fmt.Fprintf(ios.ErrOut, "A new release of lfed is available: %s → %s\nRun \"lfed update\" to install it.\n\n",
 		cs.Cyan(f.Version), cs.Cyan(latest))
+}
+
+// showsHelp reports whether cmd prints help or serves shell completion: a
+// command group, the help command, a help topic, the completion commands,
+// and the hidden commands that the shell calls.
+func showsHelp(cmd *cobra.Command) bool {
+	if usage.IsGroup(cmd) || cmd.Name() == "help" || strings.HasPrefix(cmd.Name(), "__") {
+		return true
+	}
+	return cmd.HasParent() && cmd.Parent().Name() == "completion"
 }

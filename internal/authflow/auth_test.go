@@ -19,6 +19,7 @@ import (
 
 	"go.ed.linuxfoundation.org/lfed/internal/contexts"
 	"go.ed.linuxfoundation.org/lfed/internal/credstore"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 )
 
@@ -374,7 +375,7 @@ func TestTokenErrors(t *testing.T) {
 
 	t.Run("not logged in", func(t *testing.T) {
 		_, err := Token(context.Background(), c, newStore(t, t.TempDir()))
-		if !errors.Is(err, ErrNotLoggedIn) || err.Error() != `not logged in; run "lfed auth login"` {
+		if !errors.Is(err, ErrNotLoggedIn) || clierr.ExitCode(err) != 3 || clierr.RunOf(err) != "lfed auth login" {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -382,7 +383,7 @@ func TestTokenErrors(t *testing.T) {
 		store := newStore(t, t.TempDir())
 		seed(t, store, credstore.Credentials{RefreshToken: "revoked"})
 		_, err := Token(context.Background(), c, store)
-		if !errors.Is(err, ErrSessionExpired) || err.Error() != `session expired or revoked; run "lfed auth login"` {
+		if !errors.Is(err, ErrSessionExpired) || clierr.ExitCode(err) != 3 {
 			t.Fatalf("err = %v", err)
 		}
 	})

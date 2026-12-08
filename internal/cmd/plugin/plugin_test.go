@@ -15,6 +15,7 @@ import (
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/config"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 	sdkplugin "go.ed.linuxfoundation.org/lfed/sdk/plugin"
 )
@@ -40,9 +41,11 @@ func writeFakeRequiring(t *testing.T, dir, name, version, summary, requires stri
 	}
 }
 
-func newFactory(outputFlag string) (*cmdutil.Factory, *bytes.Buffer, *bytes.Buffer) {
+// newFactory returns a factory whose stdout is not a terminal. format is
+// "json" for --json; any other value prints the piped table.
+func newFactory(format string) (*cmdutil.Factory, *bytes.Buffer, *bytes.Buffer) {
 	ios, _, out, errOut := iostreams.Test()
-	return &cmdutil.Factory{IOStreams: ios, Version: "0.1.0", OutputFlag: outputFlag}, out, errOut
+	return &cmdutil.Factory{IOStreams: ios, Version: "0.1.0", JSON: format == "json"}, out, errOut
 }
 
 func execute(t *testing.T, f *cmdutil.Factory, args ...string) error {
@@ -72,13 +75,19 @@ func run(t *testing.T, outputFlag string, args ...string) string {
 
 func TestListEmpty(t *testing.T) {
 	t.Setenv("LFED_PLUGIN_DIR", t.TempDir())
-	got := run(t, "table", "list")
-	if strings.TrimSpace(got) != "NAME  VERSION  STATUS  CATALOG  SOURCE  SUMMARY" {
-		t.Errorf("table = %q", got)
+	f, out, errOut := newFactory("table")
+	if err := execute(t, f, "list"); err != nil {
+		t.Fatal(err)
 	}
-	got = run(t, "json", "list")
-	if strings.TrimSpace(got) != "[]" {
-		t.Errorf("json = %q", got)
+	if out.Len() != 0 || !strings.HasPrefix(errOut.String(), "No plugins installed.") {
+		t.Errorf("stdout = %q, stderr = %q; want no line on stdout and a hint on stderr", out.String(), errOut.String())
+	}
+	f, out, errOut = newFactory("json")
+	if err := execute(t, f, "list"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out.String()) != "[]" || errOut.Len() != 0 {
+		t.Errorf("json: stdout = %q, stderr = %q", out.String(), errOut.String())
 	}
 }
 
@@ -89,15 +98,20 @@ func TestListTwo(t *testing.T) {
 	writeFake(t, dir, "hello", "0.0.1", "Say hello")
 
 	got := run(t, "table", "list")
-	lines := strings.Split(strings.TrimSpace(got), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("table = %q", got)
+	want := "hello\t0.0.1\tok\t-\tunknown\tSay hello\n" +
+		"placement\t0.3.0\tneeds lfed >=9.0.0\t-\tunknown\tPlacement reference data\n"
+	if got != want {
+		t.Fatalf("piped list = %q, want %q", got, want)
 	}
-	if !strings.HasPrefix(lines[1], "hello ") || !strings.Contains(lines[1], "0.0.1") || !strings.Contains(lines[1], " ok ") || !strings.Contains(lines[1], "Say hello") {
-		t.Errorf("row 1 = %q", lines[1])
+
+	f, out, _ := newFactory("table")
+	f.IOStreams.SetStdoutTTY(true)
+	if err := execute(t, f, "list"); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.HasPrefix(lines[2], "placement ") || !strings.Contains(lines[2], "needs lfed >=9.0.0") {
-		t.Errorf("row 2 = %q", lines[2])
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "NAME ") || !strings.HasPrefix(lines[1], "hello ") || !strings.Contains(lines[2], "needs lfed >=9.0.0") {
+		t.Errorf("terminal list = %q", out.String())
 	}
 
 	var rows []struct {
@@ -111,7 +125,7 @@ func TestListTwo(t *testing.T) {
 		t.Errorf("json = %+v", rows)
 	}
 
-	f, out, _ := newFactory("table")
+	f, out, _ = newFactory("table")
 	f.JQ = ".[].name"
 	if err := execute(t, f, "list"); err != nil {
 		t.Fatal(err)
@@ -131,27 +145,34 @@ func TestRemove(t *testing.T) {
 	if err := execute(t, f, "remove", "hello"); err != nil {
 		t.Fatal(err)
 	}
-	if out.Len() != 0 || errOut.Len() != 0 {
-		t.Errorf("non-TTY output: stdout %q, stderr %q", out.String(), errOut.String())
+	if out.Len() != 0 || errOut.String() != "removed plugin hello\n" {
+		t.Errorf("stdout %q, stderr %q; want the receipt on stderr only", out.String(), errOut.String())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "hello")); !os.IsNotExist(err) {
 		t.Errorf("plugin dir still exists: %v", err)
 	}
 
-	f, out, _ = newFactory("table")
-	f.IOStreams.SetStdoutTTY(true)
+	f, out, errOut = newFactory("json")
 	if err := execute(t, f, "remove", "bye"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Removed plugin bye") {
-		t.Errorf("TTY output = %q", out.String())
+	if out.String() != "{\n  \"name\": \"bye\",\n  \"outcome\": \"removed\"\n}\n" || errOut.Len() != 0 {
+		t.Errorf("json: stdout %q, stderr %q", out.String(), errOut.String())
 	}
 
-	f, _, _ = newFactory("table")
-	err := execute(t, f, "remove", "nosuch")
-	var notFound *pluginmgr.NotFoundError
-	if !errors.As(err, &notFound) {
-		t.Errorf("remove nosuch: err = %v, want *NotFoundError", err)
+	// A second remove asks for a state that holds already.
+	f, out, _ = newFactory("json")
+	if err := execute(t, f, "remove", "bye"); err != nil {
+		t.Fatalf("remove of a plugin that is not installed: %v", err)
+	}
+	if out.String() != "{\n  \"name\": \"bye\",\n  \"outcome\": \"unchanged\"\n}\n" {
+		t.Errorf("second remove: stdout %q", out.String())
+	}
+
+	f, out, errOut = newFactory("table")
+	f.Quiet = true
+	if err := execute(t, f, "remove", "nosuch"); err != nil || out.Len() != 0 || errOut.Len() != 0 {
+		t.Errorf("--quiet: err %v, stdout %q, stderr %q", err, out.String(), errOut.String())
 	}
 }
 
@@ -161,10 +182,9 @@ func TestRemoveRejectsTraversal(t *testing.T) {
 	t.Setenv("LFED_PLUGIN_DIR", dir)
 	writeFake(t, dir, "hello", "0.0.1", "Say hello")
 	for _, name := range []string{"..", "../..", "a/../..", "/"} {
-		f, _, _ := newFactory("table")
-		err := execute(t, f, "remove", name)
-		if err == nil || !strings.Contains(err.Error(), "unknown command") {
-			t.Errorf("remove %q: err = %v, want unknown command", name, err)
+		f, _, errOut := newFactory("table")
+		if err := execute(t, f, "remove", name); err != nil || !strings.Contains(errOut.String(), "(unchanged)") {
+			t.Errorf("remove %q: err = %v, stderr = %q; want unchanged", name, err, errOut.String())
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "hello", pluginmgr.ManifestFile)); err != nil {
@@ -222,7 +242,6 @@ func TestCatalogAddListRemove(t *testing.T) {
 		{[]string{"catalog", "add", "acme", "ghcr.io/acme/catalog"}, "needs a tag or digest"},
 		{[]string{"catalog", "add", "acme", "ghcr.io/acme/catalog:latest"}, "needs --signer-issuer"},
 		{[]string{"catalog", "add", "acme", "ghcr.io/acme/catalog:latest", "--signer-issuer", "https://i"}, "together"},
-		{[]string{"catalog", "remove", "acme"}, `no plugin catalog "acme"`},
 	}
 	for _, c := range cases {
 		if err := execute(t, f, c.args...); err == nil || !strings.Contains(err.Error(), c.err) {
@@ -236,8 +255,13 @@ func TestCatalogAddListRemove(t *testing.T) {
 	if err := execute(t, f, "catalog", "add", "team", "./team.json"); err != nil {
 		t.Fatal(err)
 	}
-	if err := execute(t, f, "catalog", "add", "acme", "ghcr.io/other/catalog:latest", "--signer-issuer", "https://i", "--signer-identity", "https://id"); err == nil || !strings.Contains(err.Error(), "exists") {
-		t.Errorf("duplicate alias: err = %v", err)
+	err := execute(t, f, "catalog", "add", "acme", "ghcr.io/other/catalog:latest", "--signer-issuer", "https://i", "--signer-identity", "https://id")
+	if err == nil || !strings.Contains(err.Error(), "exists") || clierr.ExitCode(err) != 5 || clierr.RunOf(err) != "lfed plugin catalog remove acme" {
+		t.Errorf("alias with another ref: err = %v", err)
+	}
+	// The same alias, ref and signer again is the state that holds already.
+	if err := execute(t, f, "catalog", "add", "team", "./team.json"); err != nil {
+		t.Errorf("identical add: err = %v", err)
 	}
 	cfg, err := config.Load()
 	if err != nil || len(cfg.Catalogs) != 2 || cfg.Catalogs["acme"].Signer.Identity != "https://id" || cfg.Catalogs["team"].Ref != "./team.json" {
@@ -248,11 +272,11 @@ func TestCatalogAddListRemove(t *testing.T) {
 	if err := execute(t, f, "catalog", "list"); err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 4 || !strings.HasPrefix(lines[1], "default ") || !strings.Contains(lines[1], pluginmgr.DefaultCatalog) ||
-		!strings.HasPrefix(lines[2], "acme ") || !strings.Contains(lines[2], "https://id") ||
-		!strings.HasPrefix(lines[3], "team ") || !strings.HasSuffix(strings.TrimSpace(lines[3]), "-") {
-		t.Errorf("list = %q", out.String())
+	want := "default\t" + pluginmgr.DefaultCatalog + "\t" + pluginmgr.DefaultCatalogIdentity + "\n" +
+		"acme\tghcr.io/acme/catalog:latest\thttps://id\n" +
+		"team\t./team.json\t-\n"
+	if out.String() != want {
+		t.Errorf("list = %q, want %q", out.String(), want)
 	}
 
 	if err := execute(t, f, "catalog", "remove", "acme"); err != nil {
@@ -260,6 +284,9 @@ func TestCatalogAddListRemove(t *testing.T) {
 	}
 	if err := execute(t, f, "catalog", "remove", "team"); err != nil {
 		t.Fatal(err)
+	}
+	if err := execute(t, f, "catalog", "remove", "team"); err != nil {
+		t.Errorf("remove of a catalog that is not in the config: err = %v", err)
 	}
 	cfg, err = config.Load()
 	if err != nil || cfg.Catalogs != nil {

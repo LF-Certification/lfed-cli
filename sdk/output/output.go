@@ -9,7 +9,6 @@ import (
 	"text/tabwriter"
 
 	"go.ed.linuxfoundation.org/lfed/sdk/jq"
-	"go.yaml.in/yaml/v3"
 )
 
 type Mode string
@@ -17,22 +16,20 @@ type Mode string
 const (
 	Table Mode = "table"
 	JSON  Mode = "json"
-	YAML  Mode = "yaml"
 )
 
-const Modes = "table, json or yaml"
-
+// ParseMode reads a value of LFED_OUTPUT. The empty string is Table.
 func ParseMode(s string) (Mode, error) {
 	switch Mode(s) {
-	case Table, JSON, YAML:
+	case Table, JSON:
 		return Mode(s), nil
 	case "":
 		return Table, nil
 	}
-	return "", fmt.Errorf("invalid output %q; expected %s", s, Modes)
+	return "", fmt.Errorf("invalid output %q; expected table or json", s)
 }
 
-func (m Mode) Structured() bool { return m == JSON || m == YAML }
+func (m Mode) Structured() bool { return m == JSON }
 
 type Column[T any] struct {
 	Header string
@@ -43,8 +40,14 @@ type Printer struct {
 	Out  io.Writer
 	Mode Mode
 	JQ   string
+
+	// TTY is true when Out is a terminal. A terminal gets aligned columns
+	// and a header line. Any other destination gets one record on each
+	// line, tab-separated, with no header, so cut and awk can read it.
+	TTY bool
 }
 
+// Print prints rows. A table with no rows prints nothing.
 func Print[T any](p Printer, rows []T, columns []Column[T]) error {
 	if p.Mode.Structured() {
 		if rows == nil {
@@ -52,31 +55,63 @@ func Print[T any](p Printer, rows []T, columns []Column[T]) error {
 		}
 		return p.PrintValue(rows)
 	}
-	return printTable(p.Out, rows, columns)
+	if len(rows) == 0 {
+		return nil
+	}
+	lines := make([][]string, 0, len(rows)+1)
+	if p.TTY {
+		headers := make([]string, len(columns))
+		for i, c := range columns {
+			headers[i] = strings.ToUpper(c.Header)
+		}
+		lines = append(lines, headers)
+	}
+	for _, row := range rows {
+		cells := make([]string, len(columns))
+		for i, c := range columns {
+			cells[i] = cell(c.Value(row))
+		}
+		lines = append(lines, cells)
+	}
+	return p.writeLines(lines)
 }
 
+// PrintOne prints one value as a "HEADER  value" line for each column. It
+// leaves out a column whose value is "". The JSON mode prints v itself.
 func PrintOne[T any](p Printer, v T, columns []Column[T]) error {
 	if p.Mode.Structured() {
 		return p.PrintValue(v)
 	}
-	return printTable(p.Out, []T{v}, columns)
-}
-
-// PrintDetail prints one value. A table is one "HEADER  value" line per
-// column, and a column whose value is "" is left out. Structured modes
-// print v itself.
-func PrintDetail[T any](p Printer, v T, columns []Column[T]) error {
-	if p.Mode.Structured() {
-		return p.PrintValue(v)
-	}
-	tw := tabwriter.NewWriter(p.Out, 0, 0, 2, ' ', 0)
+	var lines [][]string
 	for _, c := range columns {
 		if value := c.Value(v); value != "" {
-			fmt.Fprintf(tw, "%s\t%s\n", strings.ToUpper(c.Header), value)
+			lines = append(lines, []string{strings.ToUpper(c.Header), cell(value)})
 		}
+	}
+	return p.writeLines(lines)
+}
+
+func (p Printer) writeLines(lines [][]string) error {
+	if !p.TTY {
+		for _, l := range lines {
+			if _, err := fmt.Fprintln(p.Out, strings.Join(l, "\t")); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	tw := tabwriter.NewWriter(p.Out, 0, 0, 2, ' ', 0)
+	for _, l := range lines {
+		fmt.Fprintln(tw, strings.Join(l, "\t"))
 	}
 	return tw.Flush()
 }
+
+// cell keeps a value on one line and in one field: a tab or a line break
+// in a value would split the record.
+var cellReplacer = strings.NewReplacer("\t", " ", "\r\n", " ", "\n", " ", "\r", " ")
+
+func cell(s string) string { return cellReplacer.Replace(s) }
 
 func (p Printer) PrintValue(v any) error {
 	if p.JQ != "" {
@@ -86,24 +121,7 @@ func (p Printer) PrintValue(v any) error {
 		}
 		return jq.Evaluate(context.Background(), p.Out, p.JQ, doc)
 	}
-	if p.Mode != YAML {
-		return PrintJSON(p.Out, v)
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	var node yaml.Node
-	if err := yaml.Unmarshal(raw, &node); err != nil {
-		return err
-	}
-	blockStyle(&node)
-	enc := yaml.NewEncoder(p.Out)
-	enc.SetIndent(2)
-	if err := enc.Encode(&node); err != nil {
-		return err
-	}
-	return enc.Close()
+	return PrintJSON(p.Out, v)
 }
 
 func PrintJSON(w io.Writer, v any) error {
@@ -111,28 +129,4 @@ func PrintJSON(w io.Writer, v any) error {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
-}
-
-func printTable[T any](w io.Writer, rows []T, columns []Column[T]) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	headers := make([]string, len(columns))
-	for i, c := range columns {
-		headers[i] = strings.ToUpper(c.Header)
-	}
-	fmt.Fprintln(tw, strings.Join(headers, "\t"))
-	cells := make([]string, len(columns))
-	for _, row := range rows {
-		for i, c := range columns {
-			cells[i] = c.Value(row)
-		}
-		fmt.Fprintln(tw, strings.Join(cells, "\t"))
-	}
-	return tw.Flush()
-}
-
-func blockStyle(n *yaml.Node) {
-	n.Style = 0
-	for _, c := range n.Content {
-		blockStyle(c)
-	}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	"go.ed.linuxfoundation.org/lfed/sdk/config"
 )
 
@@ -29,6 +30,28 @@ func (e *HTTPError) Error() string {
 func (e *HTTPError) Is(target error) bool {
 	var t *HTTPError
 	return errors.As(target, &t) && t.StatusCode == e.StatusCode
+}
+
+// ErrorCode maps the status to the shared exit codes: 401 and 403 exit 3,
+// 404 exits 4 and 409 exits 5.
+func (e *HTTPError) ErrorCode() clierr.Code {
+	switch e.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return clierr.AuthRequired
+	case http.StatusNotFound:
+		return clierr.NotFound
+	case http.StatusConflict:
+		return clierr.Conflict
+	}
+	return clierr.General
+}
+
+// FixCommand names the login command for a rejected token.
+func (e *HTTPError) FixCommand() string {
+	if e.StatusCode == http.StatusUnauthorized {
+		return "lfed auth login"
+	}
+	return ""
 }
 
 var (

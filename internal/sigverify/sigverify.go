@@ -13,6 +13,8 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/tuf"
 	"github.com/sigstore/sigstore-go/pkg/verify"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 const GitHubIssuer = "https://token.actions.githubusercontent.com"
@@ -29,7 +31,9 @@ func Exact(issuer, san string) Identity {
 }
 
 // Verify returns the result of the first bundle whose signature over the
-// SHA-256 digest is valid for id.
+// SHA-256 digest is valid for id. When no signature is valid the error has
+// the code UNTRUSTED. A failure to fetch the trusted root has no code: the
+// caller can retry it.
 func Verify(ctx context.Context, bundles []*bundle.Bundle, sha256 []byte, id Identity) (*verify.VerificationResult, error) {
 	trusted, err := trustedRoot(ctx)
 	if err != nil {
@@ -55,7 +59,7 @@ func Verify(ctx context.Context, bundles []*bundle.Bundle, sha256 []byte, id Ide
 		}
 		errs = append(errs, err)
 	}
-	return nil, fmt.Errorf("no signature from %s (issuer %s) is valid: %w", id.SANRegex, id.Issuer, errors.Join(errs...))
+	return nil, clierr.Errorf(clierr.Untrusted, "no signature from %s (issuer %s) is valid: %w", id.SANRegex, id.Issuer, errors.Join(errs...))
 }
 
 func trustedRoot(ctx context.Context) (*root.TrustedRoot, error) {

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 const testDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -44,7 +46,7 @@ func TestParseSource(t *testing.T) {
 	for _, c := range cases {
 		got, err := ParseSource(c.arg)
 		if c.err != "" {
-			if err == nil || !strings.Contains(err.Error(), c.err) {
+			if err == nil || !strings.Contains(err.Error(), c.err) || clierr.ExitCode(err) != 2 {
 				t.Errorf("%q: err = %v, want containing %q", c.arg, err, c.err)
 			}
 			continue

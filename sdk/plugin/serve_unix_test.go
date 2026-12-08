@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
-func TestServeSignalExits130(t *testing.T) {
+func TestServeSIGTERMExits143(t *testing.T) {
 	if os.Getenv("LFED_SDK_TEST_CHILD") == "1" {
 		root := &cobra.Command{Use: "lfed-demo", RunE: func(cmd *cobra.Command, _ []string) error {
 			fmt.Fprintln(cmd.OutOrStdout(), "ready")
@@ -28,7 +30,7 @@ func TestServeSignalExits130(t *testing.T) {
 		return
 	}
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestServeSignalExits130$")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestServeSIGTERMExits143$")
 	cmd.Env = append(os.Environ(), "LFED_SDK_TEST_CHILD=1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -50,8 +52,8 @@ func TestServeSignalExits130(t *testing.T) {
 	select {
 	case err := <-done:
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != exitInterrupted {
-			t.Fatalf("child: %v, want exit %d", err, exitInterrupted)
+		if !errors.As(err, &exit) || exit.ExitCode() != clierr.ExitSIGTERM {
+			t.Fatalf("child: %v, want exit %d", err, clierr.ExitSIGTERM)
 		}
 	case <-time.After(5 * time.Second):
 		_ = cmd.Process.Kill()

@@ -1,13 +1,14 @@
 package pluginmgr
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"oras.land/oras-go/v2/registry"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 const (
@@ -95,17 +96,17 @@ func ParseSource(arg string) (Source, error) {
 	if host, _, ok := strings.Cut(arg, "/"); ok && (strings.ContainsAny(host, ".:") || host == "localhost") {
 		ref, err := registry.ParseReference(arg)
 		if err != nil {
-			return Source{}, fmt.Errorf("invalid OCI reference %q: %w", arg, err)
+			return Source{}, clierr.Errorf(clierr.Usage, "invalid OCI reference %q: %w", arg, err)
 		}
 		if strings.Contains(ref.Reference, ":") && !digestRe.MatchString(ref.Reference) {
-			return Source{}, fmt.Errorf("OCI reference %q pins a digest that is not sha256:<64 hex>", arg)
+			return Source{}, clierr.Errorf(clierr.Usage, "OCI reference %q pins a digest that is not sha256:<64 hex>", arg)
 		}
 		if !nameRe.MatchString(filepath.Base(ref.Repository)) {
-			return Source{}, fmt.Errorf("OCI repository %q must end in a plugin name matching %s", ref.Repository, nameRe)
+			return Source{}, clierr.Errorf(clierr.Usage, "OCI repository %q must end in a plugin name matching %s", ref.Repository, nameRe)
 		}
 		return ociSource(ref.Registry+"/"+ref.Repository, ref.Reference), nil
 	}
-	return Source{}, fmt.Errorf("unknown plugin source %q: use ./<file> for a local executable, <name> or <catalog>/<name> for a catalog plugin, or <registry>/<repository> for an OCI reference", arg)
+	return Source{}, clierr.Errorf(clierr.Usage, "unknown plugin source %q: use ./<file> for a local executable, <name> or <catalog>/<name> for a catalog plugin, or <registry>/<repository> for an OCI reference", arg)
 }
 
 func ociSource(ref, pin string) Source {

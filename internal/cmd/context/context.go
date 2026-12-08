@@ -1,6 +1,7 @@
 package context
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -8,14 +9,13 @@ import (
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/contexts"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
+	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
 func NewCmd(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "context",
 		Short: "Select the deployment context: dev, staging or prod",
-		Args:  cobra.NoArgs,
-		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newListCmd(f), newUseCmd(f), newCurrentCmd(f))
 	return cmd
@@ -32,14 +32,10 @@ func newListCmd(f *cmdutil.Factory) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List the contexts",
-		Args:  cobra.NoArgs,
+		Args:  usage.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			p, err := f.Printer()
-			if err != nil {
-				return err
-			}
 			current, err := f.Context()
-			if err != nil && err != contexts.ErrNoContext {
+			if err != nil && !errors.Is(err, contexts.ErrNoContext) {
 				return err
 			}
 			rows := make([]listRow, 0, len(contexts.All()))
@@ -51,12 +47,12 @@ func newListCmd(f *cmdutil.Factory) *cobra.Command {
 					Current: c.Name == current.Name,
 				})
 			}
-			return output.Print(p, rows, []output.Column[listRow]{
+			return output.Print(f.Printer(), rows, []output.Column[listRow]{
 				{Header: "current", Value: func(r listRow) string {
 					if r.Current {
 						return "*"
 					}
-					return ""
+					return "-"
 				}},
 				{Header: "name", Value: func(r listRow) string { return r.Name }},
 				{Header: "api", Value: func(r listRow) string { return r.APIBase }},
@@ -73,16 +69,12 @@ func newUseCmd(f *cmdutil.Factory) *cobra.Command {
 	return &cobra.Command{
 		Use:       "use <dev|staging|prod>",
 		Short:     "Set the current context in the config file",
-		Args:      cobra.ExactArgs(1),
+		Args:      usage.ExactArgs(1),
 		ValidArgs: contexts.Names(),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := f.Printer()
-			if err != nil {
-				return err
-			}
 			c, err := contexts.Lookup(args[0])
 			if err != nil {
-				return err
+				return usage.Error(cmd, err)
 			}
 			cfg, err := f.Config()
 			if err != nil {
@@ -92,11 +84,7 @@ func newUseCmd(f *cmdutil.Factory) *cobra.Command {
 			if err := cfg.Save(); err != nil {
 				return err
 			}
-			if p.Mode.Structured() {
-				return p.PrintValue(useResult{CurrentContext: string(c.Name)})
-			}
-			_, err = fmt.Fprintf(f.IOStreams.ErrOut, "Switched to context %q.\n", c.Name)
-			return err
+			return f.Done(useResult{CurrentContext: string(c.Name)}, "switched to context %s", c.Name)
 		},
 	}
 }
@@ -109,17 +97,13 @@ func newCurrentCmd(f *cmdutil.Factory) *cobra.Command {
 	return &cobra.Command{
 		Use:   "current",
 		Short: "Print the active context name",
-		Args:  cobra.NoArgs,
+		Args:  usage.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			p, err := f.Printer()
-			if err != nil {
-				return err
-			}
 			c, err := f.Context()
 			if err != nil {
 				return err
 			}
-			if p.Mode.Structured() {
+			if p := f.Printer(); p.Mode.Structured() {
 				return p.PrintValue(currentResult{Name: string(c.Name)})
 			}
 			_, err = fmt.Fprintln(f.IOStreams.Out, c.Name)

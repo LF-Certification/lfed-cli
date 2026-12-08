@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 
@@ -16,6 +15,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 
 	"go.ed.linuxfoundation.org/lfed/internal/sigverify"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 const (
@@ -36,18 +36,18 @@ func signerFor(src Source, version string, opts Options, entry *CatalogEntry) (s
 	switch {
 	case id != "" && issuer != "":
 		if _, err := regexp.Compile(id); err != nil {
-			return sigverify.Identity{}, fmt.Errorf("--certificate-identity-regexp: %w", err)
+			return sigverify.Identity{}, clierr.Errorf(clierr.Usage, "--certificate-identity-regexp: %w", err)
 		}
 		return sigverify.Identity{Issuer: issuer, SANRegex: id}, nil
 	case id != "" || issuer != "":
-		return sigverify.Identity{}, errors.New("--certificate-identity-regexp and --certificate-oidc-issuer must be set together")
+		return sigverify.Identity{}, clierr.New(clierr.Usage, "--certificate-identity-regexp and --certificate-oidc-issuer must be set together")
 	case entry != nil:
 		if version == "" {
 			return sigverify.Identity{}, fmt.Errorf("%s has no %s annotation; the signer identity needs the version", src, ocispec.AnnotationVersion)
 		}
 		return sigverify.Exact(entry.Signer.Issuer, entry.Signer.expand(entry.Name, version)), nil
 	}
-	return sigverify.Identity{}, fmt.Errorf("%s is not in a plugin catalog; pass --certificate-identity-regexp and --certificate-oidc-issuer to verify its signature, or --allow-unsigned for a registry you control",
+	return sigverify.Identity{}, clierr.Errorf(clierr.Usage, "%s is not in a plugin catalog; pass --certificate-identity-regexp and --certificate-oidc-issuer to verify its signature, or --allow-unsigned for a registry you control",
 		src.Ref)
 }
 
@@ -65,7 +65,7 @@ func verifySignature(ctx context.Context, repo *remote.Repository, ref string, d
 		return nil, fmt.Errorf("%s: read signatures: %w", ref, err)
 	}
 	if len(bundles) == 0 {
-		return nil, fmt.Errorf("%s has no Sigstore signature; pass --allow-unsigned only for a registry you control", ref)
+		return nil, clierr.Errorf(clierr.Untrusted, "%s has no Sigstore signature; pass --allow-unsigned only for a registry you control", ref)
 	}
 	res, err := sigverify.Verify(ctx, bundles, want, s)
 	if err != nil {

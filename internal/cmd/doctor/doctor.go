@@ -26,6 +26,7 @@ import (
 	"go.ed.linuxfoundation.org/lfed/internal/credstore"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
+	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
 type status string
@@ -60,9 +61,10 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 			plugin.
 
 			The status of a check is "ok", "warn", "fail" or "skip". A check
-			that a command repairs has a "fix:" line with the command. The
-			structured output has the key "fix". The command exits 1 when a
-			check has the status "fail".
+			that a command repairs has a fix. On a terminal the fix is a
+			"fix:" line under the check. In a pipe it is the fourth field of
+			the line. With --json it is the key "fix". The command exits 1
+			when a check has the status "fail".
 
 			lfed contacts GitHub, the plugin registries and the login service.
 			--offline skips the checks that need them. lfed never prints a
@@ -78,25 +80,27 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 			# List the failed checks
 			$ lfed doctor --jq '.[] | select(.status == "fail")'
 		`),
-		Args: cobra.NoArgs,
+		Args: usage.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			p, err := f.Printer()
-			if err != nil {
-				return err
-			}
+			p := f.Printer()
 			d := &doctor{f: f, offline: offline}
-			stop := f.IOStreams.StartProgress("Checking lfed")
+			stop := f.StartProgress("Checking lfed")
 			d.run(cmd.Context())
 			stop()
 			rows := d.checks
-			if !p.Mode.Structured() {
-				rows = tableRows(rows)
-			}
-			if err := output.Print(p, rows, []output.Column[check]{
+			columns := []output.Column[check]{
 				{Header: "check", Value: func(c check) string { return c.Name }},
 				{Header: "status", Value: func(c check) string { return string(c.Status) }},
 				{Header: "detail", Value: func(c check) string { return c.Detail }},
-			}); err != nil {
+			}
+			switch {
+			case p.Mode.Structured():
+			case p.TTY:
+				rows = tableRows(rows)
+			default:
+				columns = append(columns, output.Column[check]{Header: "fix", Value: func(c check) string { return c.Fix }})
+			}
+			if err := output.Print(p, rows, columns); err != nil {
 				return err
 			}
 			failed := 0
@@ -134,7 +138,8 @@ func (d *doctor) run(ctx context.Context) {
 }
 
 // tableRows puts the fix of a check on a line of its own under the
-// detail. A FIX column after the detail does not fit a terminal.
+// detail. A FIX column after the detail does not fit a terminal. A pipe
+// gets the fix as a field, so each line stays one check.
 func tableRows(checks []check) []check {
 	rows := make([]check, 0, len(checks))
 	for _, c := range checks {

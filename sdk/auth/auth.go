@@ -8,8 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
+// Token returns an access token for the active context. It runs
+// "lfed auth token". When lfed fails, the error keeps the code and the
+// "run:" command of the lfed error, so the plugin exits as lfed did.
 func Token(ctx context.Context) (string, error) {
 	exe := os.Getenv("LFED_REEXEC")
 	if exe == "" {
@@ -23,17 +28,33 @@ func Token(ctx context.Context) (string, error) {
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			msg := strings.TrimPrefix(strings.TrimSpace(stderr.String()), "lfed: ")
-			if msg == "" {
-				msg = fmt.Sprintf("%s auth token: %s", exe, exitErr)
-			}
-			return "", errors.New(msg)
+			return "", hostError(exe, exitErr, stderr.String())
 		}
 		return "", fmt.Errorf("run %s auth token: %w", exe, err)
 	}
 	tok := strings.TrimSpace(stdout.String())
 	if tok == "" {
-		return "", fmt.Errorf("%s auth token printed no token; run \"lfed auth login\"", exe)
+		return "", clierr.Errorf(clierr.AuthRequired, "%s auth token printed no token", exe).WithRun("lfed auth login")
 	}
 	return tok, nil
+}
+
+// hostError rebuilds the lfed error from its plain form on stderr:
+// "lfed: <message>" and an optional "run: <command>" line.
+func hostError(exe string, exit *exec.ExitError, stderr string) error {
+	var message []string
+	var run string
+	for line := range strings.Lines(strings.TrimSpace(stderr)) {
+		line = strings.TrimRight(line, "\r\n")
+		if command, ok := strings.CutPrefix(line, "run: "); ok {
+			run = command
+			continue
+		}
+		message = append(message, line)
+	}
+	msg := strings.TrimPrefix(strings.Join(message, "\n"), "lfed: ")
+	if msg == "" {
+		msg = fmt.Sprintf("%s auth token: %s", exe, exit)
+	}
+	return &clierr.Error{Code: clierr.CodeForExit(exit.ExitCode()), Err: errors.New(msg), Run: run}
 }

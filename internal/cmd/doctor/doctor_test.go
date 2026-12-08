@@ -55,7 +55,7 @@ func newFixture(t *testing.T) *fixture {
 	fx.f = &cmdutil.Factory{
 		IOStreams:  ios,
 		Version:    "0.3.0",
-		OutputFlag: "json",
+		JSON:       true,
 		Config:     config.Load,
 		Context:    func() (contexts.Context, error) { return contexts.Context{}, contexts.ErrNoContext },
 		Executable: func() (string, error) { return "/opt/lfed", nil },
@@ -200,7 +200,8 @@ func TestTokenCheck(t *testing.T) {
 
 func TestTableHasNoTokenValueAndPutsTheFixOnItsOwnLine(t *testing.T) {
 	fx := newFixture(t)
-	fx.f.OutputFlag = "table"
+	fx.f.JSON = false
+	fx.f.IOStreams.SetStdoutTTY(true)
 	t.Setenv("GITHUB_TOKEN", "github_pat_secret")
 	cmd := NewCmd(fx.f)
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
@@ -222,5 +223,31 @@ func TestTableHasNoTokenValueAndPutsTheFixOnItsOwnLine(t *testing.T) {
 	}
 	if want := "fix: set GITHUB_TOKEN to a classic token that has the read:packages scope"; fix != want {
 		t.Errorf("line after the token check = %q, want %q\n%s", fix, want, out)
+	}
+}
+
+// A pipe gets one check on each line. The fix is the fourth field.
+func TestPipedOutputPutsTheFixInTheFourthField(t *testing.T) {
+	fx := newFixture(t)
+	fx.f.JSON = false
+	t.Setenv("GITHUB_TOKEN", "github_pat_secret")
+	cmd := NewCmd(fx.f)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{"--offline"})
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var token []string
+	for line := range strings.SplitSeq(strings.TrimSuffix(fx.out.String(), "\n"), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 4 {
+			t.Fatalf("line has %d fields, want 4: %q", len(fields), line)
+		}
+		if fields[0] == "token ghcr.io" {
+			token = fields
+		}
+	}
+	if want := "set GITHUB_TOKEN to a classic token that has the read:packages scope"; token == nil || token[1] != "warn" || token[3] != want {
+		t.Errorf("token check = %q, want status warn and fix %q", token, want)
 	}
 }

@@ -17,30 +17,14 @@ import (
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
 )
 
+// ExitError carries the exit code of a plugin that lfed ran as a child
+// process. lfed exits with the same code and prints nothing.
 type ExitError struct {
 	Code int
 }
 
 func (e *ExitError) Error() string {
 	return fmt.Sprintf("plugin exited with code %d", e.Code)
-}
-
-func ExitCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	var exit *ExitError
-	if errors.As(err, &exit) {
-		return exit.Code
-	}
-	var notFound *NotFoundError
-	var incompatible *IncompatibleError
-	var noRelease *NoReleaseError
-	var usage *cmdutil.UsageError
-	if errors.As(err, &notFound) || errors.As(err, &incompatible) || errors.As(err, &noRelease) || errors.As(err, &usage) {
-		return 2
-	}
-	return 1
 }
 
 type EnvSpec struct {
@@ -51,26 +35,38 @@ type EnvSpec struct {
 	JQ          string
 	Reexec      string
 	Debug       bool
+	Quiet       bool
+	NoColor     bool
 }
 
+// Env returns the variables that lfed sets for a plugin. NO_COLOR is in
+// the list for --no-color only, so a NO_COLOR that the user set stays.
 func Env(s EnvSpec) []string {
-	var name, base, debug string
+	var name, base string
 	if s.HasContext {
 		name = string(s.Context.Name)
 		base = s.Context.APIBaseURL()
 	}
-	if s.Debug {
-		debug = "1"
+	flag := func(on bool) string {
+		if on {
+			return "1"
+		}
+		return ""
 	}
-	return []string{
+	env := []string{
 		"LFED_CLI_VERSION=" + s.LfedVersion,
 		"LFED_CONTEXT=" + name,
 		"LFED_API_BASE_URL=" + base,
 		"LFED_OUTPUT=" + string(s.Mode),
 		"LFED_JQ=" + s.JQ,
 		"LFED_REEXEC=" + s.Reexec,
-		"LFED_DEBUG=" + debug,
+		"LFED_DEBUG=" + flag(s.Debug),
+		"LFED_QUIET=" + flag(s.Quiet),
 	}
+	if s.NoColor {
+		env = append(env, "NO_COLOR=1")
+	}
+	return env
 }
 
 func Run(ctx context.Context, f *cmdutil.Factory, name string, args []string) error {
@@ -149,7 +145,7 @@ func parseCompletion(s string) ([]string, cobra.ShellCompDirective) {
 }
 
 func cliEnv(f *cmdutil.Factory) ([]string, error) {
-	spec := EnvSpec{LfedVersion: f.Version, Debug: f.Debug}
+	spec := EnvSpec{LfedVersion: f.Version, Debug: f.Debug, Quiet: f.Quiet, NoColor: f.NoColor}
 	c, err := f.Context()
 	switch {
 	case err == nil:
@@ -157,10 +153,7 @@ func cliEnv(f *cmdutil.Factory) ([]string, error) {
 	case !errors.Is(err, contexts.ErrNoContext):
 		return nil, err
 	}
-	p, err := f.Printer()
-	if err != nil {
-		return nil, err
-	}
+	p := f.Printer()
 	spec.Mode, spec.JQ = p.Mode, p.JQ
 	spec.Reexec, err = f.Executable()
 	if err != nil {

@@ -44,7 +44,11 @@ func TestInfoCatalogPlugin(t *testing.T) {
 	t.Setenv("LFED_PLUGIN_DIR", dir)
 	bin := writeRecord(t, dir, "monkeysay", catalogRecord)
 
-	got := run(t, "table", "info", "monkeysay")
+	f, out, _ := newFactory("table")
+	f.IOStreams.SetStdoutTTY(true)
+	if err := execute(t, f, "info", "monkeysay"); err != nil {
+		t.Fatal(err)
+	}
 	want := strings.Join([]string{
 		"NAME           monkeysay",
 		"VERSION        0.1.0",
@@ -65,8 +69,11 @@ func TestInfoCatalogPlugin(t *testing.T) {
 		"ISSUER         https://token.actions.githubusercontent.com",
 		"BUILD RUN      https://github.com/acme/monkeysay/actions/runs/1/attempts/1",
 	}, "\n") + "\n"
-	if got != want {
-		t.Errorf("table =\n%s\nwant\n%s", got, want)
+	if got := out.String(); got != want {
+		t.Errorf("terminal =\n%s\nwant\n%s", got, want)
+	}
+	if got := run(t, "table", "info", "monkeysay"); !strings.HasPrefix(got, "NAME\tmonkeysay\nVERSION\t0.1.0\n") || !strings.Contains(got, "\nREQUIRES LFED\t>=0.1.0 <1\n") {
+		t.Errorf("piped = %q; want one tab between the name and the value", got)
 	}
 
 	var row map[string]any
@@ -82,7 +89,7 @@ func TestInfoCatalogPlugin(t *testing.T) {
 		t.Errorf("json = %v", row)
 	}
 
-	f, out, _ := newFactory("table")
+	f, out, _ = newFactory("table")
 	f.JQ = ".source_url"
 	if err := execute(t, f, "info", "monkeysay"); err != nil {
 		t.Fatal(err)
@@ -101,9 +108,9 @@ func TestInfoPathPlugin(t *testing.T) {
 
 	got := run(t, "table", "info", "hello")
 	for _, line := range []string{
-		"CATALOG        -\n",
-		"SOURCE         path:/src/lfed-hello\n",
-		"CODE           unknown: a local file carries no source facts\n",
+		"CATALOG\t-\n",
+		"SOURCE\tpath:/src/lfed-hello\n",
+		"CODE\tunknown: a local file carries no source facts\n",
 	} {
 		if !strings.Contains(got, line) {
 			t.Errorf("table lacks %q:\n%s", line, got)
@@ -136,7 +143,7 @@ func TestInfoOldRecord(t *testing.T) {
 	  "source": {"type": "catalog", "ref": "ghcr.io/acme/reports", "catalog": "acme", "version": "1.2.0", "digest": "sha256:abc", "pinned": true}}`)
 
 	got := run(t, "table", "info", "reports")
-	if want := `CODE           not recorded: run "lfed plugin install acme/reports" again` + "\n"; !strings.Contains(got, want) {
+	if want := "CODE\t" + `not recorded: run "lfed plugin install acme/reports" again` + "\n"; !strings.Contains(got, want) {
 		t.Errorf("table lacks %q:\n%s", want, got)
 	}
 	if strings.Contains(got, "INSTALLED") {

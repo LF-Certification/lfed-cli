@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/Masterminds/semver/v3"
 
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	sdkplugin "go.ed.linuxfoundation.org/lfed/sdk/plugin"
 )
 
@@ -35,18 +35,20 @@ type record struct {
 	Provenance *Provenance `json:"provenance,omitempty"`
 }
 
+// NotFoundError reports a plugin that is not installed. It exits 4.
 type NotFoundError struct {
-	Name        string
-	Suggestions []string
+	Name string
 }
 
-func (e *NotFoundError) Error() string {
-	if len(e.Suggestions) > 0 {
-		return fmt.Sprintf("unknown command %q for \"lfed\"; did you mean %s?", e.Name, strings.Join(e.Suggestions, ", "))
-	}
-	return fmt.Sprintf("unknown command %q for \"lfed\"; run \"lfed plugin list\"", e.Name)
-}
+func (e *NotFoundError) Error() string { return fmt.Sprintf("plugin %q is not installed", e.Name) }
 
+func (e *NotFoundError) ErrorCode() clierr.Code { return clierr.NotFound }
+
+func (e *NotFoundError) FixCommand() string { return "lfed plugin list" }
+
+// IncompatibleError reports a plugin that does not support the running
+// lfed. The command line is valid and the installed state blocks it, so it
+// exits 5.
 type IncompatibleError struct {
 	Name     string
 	Requires string
@@ -55,6 +57,15 @@ type IncompatibleError struct {
 
 func (e *IncompatibleError) Error() string {
 	return fmt.Sprintf("plugin %q requires lfed %s; the lfed CLI is %s", e.Name, e.Requires, e.Running)
+}
+
+func (e *IncompatibleError) ErrorCode() clierr.Code { return clierr.Conflict }
+
+func (e *IncompatibleError) FixCommand() string {
+	if e.Name == "" {
+		return ""
+	}
+	return "lfed plugin upgrade " + e.Name
 }
 
 func Dir() (string, error) {

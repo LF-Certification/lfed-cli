@@ -17,7 +17,7 @@ func TestConfirm(t *testing.T) {
 		wantPrompt bool
 	}{
 		{name: "yes flag skips prompt", yes: true, tty: false},
-		{name: "non-tty requires --yes", wantErr: "confirmation required; re-run with --yes"},
+		{name: "non-tty requires --yes", wantErr: "confirmation required; pass --yes"},
 		{name: "y accepts", tty: true, input: "y\n", wantPrompt: true},
 		{name: "YES accepts", tty: true, input: " YES \n", wantPrompt: true},
 		{name: "n aborts", tty: true, input: "n\n", wantErr: "aborted", wantPrompt: true},

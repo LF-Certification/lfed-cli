@@ -35,7 +35,7 @@ func TestNewRequiresContext(t *testing.T) {
 }
 
 func TestStateDirFromEnv(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "state")
 	t.Setenv("LFED_STATE_DIR", dir)
 	store, err := New(Options{Context: "staging"})
 	if err != nil {
@@ -237,7 +237,7 @@ func TestWriteOwnerOnlyFileReplaces(t *testing.T) {
 }
 
 func TestLock(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "state")
 	first := newTestStore(t, dir, "dev")
 	second := newTestStore(t, dir, "dev")
 	unlock, err := first.Lock(context.Background())

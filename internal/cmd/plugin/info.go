@@ -8,6 +8,7 @@ import (
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
+	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
 // infoRow is listRow plus what only info shows. Shared keys keep the
@@ -168,20 +169,16 @@ func newInfoCmd(f *cmdutil.Factory) *cobra.Command {
 			# Print only the source code URL
 			$ lfed plugin info monkeysay --jq .source_url
 		`),
-		Args: cobra.ExactArgs(1),
+		Args: usage.ExactArgs(1),
 		ValidArgsFunction: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 			return Names(), cobra.ShellCompDirectiveNoFileComp
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := f.Printer()
-			if err != nil {
-				return err
-			}
 			inst, err := pluginmgr.Lookup(args[0])
 			if err != nil {
 				return err
 			}
-			return output.PrintDetail(p, newInfoRow(inst, f.Version), infoColumns)
+			return output.PrintOne(f.Printer(), newInfoRow(inst, f.Version), infoColumns)
 		},
 	}
 }

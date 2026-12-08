@@ -10,14 +10,23 @@ import (
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
 	sdkplugin "go.ed.linuxfoundation.org/lfed/sdk/plugin"
+	"go.ed.linuxfoundation.org/lfed/sdk/usage"
+)
+
+// The outcome values of the commands that change the plugin directory or
+// the catalog list. "unchanged" means the state that the user asked for
+// held already; the command exits 0.
+const (
+	outcomeInstalled = "installed"
+	outcomeRemoved   = "removed"
+	outcomeAdded     = "added"
+	outcomeUnchanged = "unchanged"
 )
 
 func NewCmd(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "plugin",
 		Short: "Install, list, upgrade and remove plugins",
-		Args:  cobra.NoArgs,
-		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newInstallCmd(f), newListCmd(f), newUpgradeCmd(f), newRemoveCmd(f), newSearchCmd(f), newInfoCmd(f), newCatalogCmd(f))
 	return cmd
@@ -29,6 +38,13 @@ func addSignerFlags(cmd *cobra.Command, opts *pluginmgr.Options) {
 	fl.StringVar(&opts.CertificateIdentityRegexp, "certificate-identity-regexp", "", "Regular expression that the signer certificate identity MUST match. Set it with --certificate-oidc-issuer.")
 	fl.StringVar(&opts.CertificateOIDCIssuer, "certificate-oidc-issuer", "", "OIDC issuer URL of the signer certificate. Set it with --certificate-identity-regexp.")
 	fl.StringVar(&opts.Catalog, "catalog", "", "Default plugin catalog: an OCI reference, a file path, or a file:// URL. Default: LFED_CATALOG, then config.yaml catalogs.default.ref, then "+pluginmgr.DefaultCatalog+". A <catalog>/<name> argument ignores it.")
+}
+
+type installResult struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Source  string `json:"source"`
+	Outcome string `json:"outcome"`
 }
 
 func newInstallCmd(f *cmdutil.Factory) *cobra.Command {
@@ -61,6 +77,9 @@ func newInstallCmd(f *cmdutil.Factory) *cobra.Command {
 
 			A local <path> MUST start with ./, ../, / or ~/ and name the plugin
 			executable. lfed does not verify a local plugin.
+
+			An install over an installed plugin replaces it. --json prints one
+			object for each installed plugin.
 		`),
 		Example: cmdutil.Examples(`
 			# Install the newest version that supports this lfed
@@ -83,13 +102,14 @@ func newInstallCmd(f *cmdutil.Factory) *cobra.Command {
 			# Install a local build
 			$ lfed plugin install ./lfed-hello
 
-			# Install several plugins from different plugin catalogs
-			$ lfed plugin install monkeysay acme/reports ./lfed-hello
+			# Install several plugins and read the result in a script
+			$ lfed plugin install monkeysay acme/reports --json
 		`),
-		Args: cobra.MinimumNArgs(1),
+		Args: usage.MinArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Reserved = reservedNames(cmd.Root())
 			ctx := cmd.Context()
+			results := []installResult{}
 			var errs []error
 			for _, arg := range args {
 				if ctx.Err() != nil {
@@ -97,24 +117,32 @@ func newInstallCmd(f *cmdutil.Factory) *cobra.Command {
 				}
 				p, err := pluginmgr.Install(ctx, f, arg, opts)
 				if err != nil {
-					if len(args) == 1 {
-						return err
-					}
 					if ctx.Err() != nil {
 						break
 					}
-					errs = append(errs, fmt.Errorf("%s: %w", arg, err))
+					if len(args) > 1 {
+						err = fmt.Errorf("%s: %w", arg, err)
+					}
+					errs = append(errs, err)
 					continue
 				}
-				if f.IOStreams.IsStdoutTTY() {
-					cs := f.IOStreams.ColorScheme()
-					fmt.Fprintf(f.IOStreams.Out, "%s Installed plugin %s %s from %s\n", cs.SuccessIcon(), p.Manifest.Name, p.Manifest.Version, p.Source)
-				}
+				results = append(results, installResult{
+					Name: p.Manifest.Name, Version: p.Manifest.Version, Source: p.Source.String(), Outcome: outcomeInstalled,
+				})
+				f.Notef("installed %s %s from %s", p.Manifest.Name, p.Manifest.Version, p.Source)
 			}
 			// main prints nothing for an error that wraps context.Canceled,
 			// so the failures collected before the interrupt go back alone.
 			if len(errs) == 0 && ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if p := f.Printer(); p.Mode.Structured() && (len(results) > 0 || len(errs) == 0) {
+				if err := p.PrintValue(results); err != nil {
+					return err
+				}
+			}
+			if len(errs) == 1 {
+				return errs[0]
 			}
 			return errors.Join(errs...)
 		},
@@ -155,19 +183,20 @@ func (r listRow) catalog() string {
 	return pluginmgr.CatalogLabel(r.Source.Catalog)
 }
 
+const noPluginsHint = `No plugins installed. Run "lfed plugin search <text>" to find one.`
+
 func newListCmd(f *cmdutil.Factory) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List installed plugins",
-		Args:  cobra.NoArgs,
+		Args:  usage.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			p, err := f.Printer()
-			if err != nil {
-				return err
-			}
 			installed, err := pluginmgr.List()
 			if err != nil {
 				return err
+			}
+			if len(installed) == 0 {
+				f.Notef(noPluginsHint)
 			}
 			rows := make([]listRow, 0, len(installed))
 			for _, p := range installed {
@@ -177,7 +206,7 @@ func newListCmd(f *cmdutil.Factory) *cobra.Command {
 					Compatible: pluginmgr.CheckLfedVersion(p.Manifest.RequiresLfed, f.Version) == nil,
 				})
 			}
-			return output.Print(p, rows, []output.Column[listRow]{
+			return output.Print(f.Printer(), rows, []output.Column[listRow]{
 				{Header: "name", Value: func(r listRow) string { return r.Name }},
 				{Header: "version", Value: func(r listRow) string { return r.Version }},
 				{Header: "status", Value: listRow.status},
@@ -189,23 +218,32 @@ func newListCmd(f *cmdutil.Factory) *cobra.Command {
 	}
 }
 
+type removeResult struct {
+	Name    string `json:"name"`
+	Outcome string `json:"outcome"`
+}
+
 func newRemoveCmd(f *cmdutil.Factory) *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove <name>",
 		Short: "Remove an installed plugin",
-		Args:  cobra.ExactArgs(1),
+		Long: cmdutil.Long(`
+			Remove the plugin <name>. The command succeeds when the plugin is
+			not installed: it reports "unchanged".
+		`),
+		Args: usage.ExactArgs(1),
 		ValidArgsFunction: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 			return Names(), cobra.ShellCompDirectiveNoFileComp
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := pluginmgr.Remove(args[0]); err != nil {
+			removed, err := pluginmgr.Remove(args[0])
+			if err != nil {
 				return err
 			}
-			if f.IOStreams.IsStdoutTTY() {
-				cs := f.IOStreams.ColorScheme()
-				fmt.Fprintf(f.IOStreams.Out, "%s Removed plugin %s\n", cs.SuccessIcon(), args[0])
+			if !removed {
+				return f.Done(removeResult{Name: args[0], Outcome: outcomeUnchanged}, "plugin %s is not installed (unchanged)", args[0])
 			}
-			return nil
+			return f.Done(removeResult{Name: args[0], Outcome: outcomeRemoved}, "removed plugin %s", args[0])
 		},
 	}
 }
@@ -223,7 +261,8 @@ func newUpgradeCmd(f *cmdutil.Factory) *cobra.Command {
 			lfed resolves each plugin against the source recorded at install
 			time. A pinned plugin and a local plugin are listed and not changed.
 			A failure for one plugin does not stop the others. The command
-			exits 1 after it reports all results.
+			prints one line for each plugin, then exits non-zero when a plugin
+			failed.
 		`),
 		Example: cmdutil.Examples(`
 			# Show the upgrade plan
@@ -239,16 +278,15 @@ func newUpgradeCmd(f *cmdutil.Factory) *cobra.Command {
 			return Names(), cobra.ShellCompDirectiveNoFileComp
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := f.Printer()
-			if err != nil {
-				return err
-			}
 			opts.Reserved = reservedNames(cmd.Root())
 			results, upgradeErr := pluginmgr.Upgrade(cmd.Context(), f, args, dryRun, opts)
-			if err := output.Print(p, results, []output.Column[pluginmgr.UpgradeResult]{
+			if len(results) == 0 && upgradeErr == nil {
+				f.Notef(noPluginsHint)
+			}
+			if err := output.Print(f.Printer(), results, []output.Column[pluginmgr.UpgradeResult]{
 				{Header: "name", Value: func(r pluginmgr.UpgradeResult) string { return r.Name }},
-				{Header: "from", Value: func(r pluginmgr.UpgradeResult) string { return r.From }},
-				{Header: "to", Value: func(r pluginmgr.UpgradeResult) string { return r.To }},
+				{Header: "from", Value: func(r pluginmgr.UpgradeResult) string { return dash(r.From) }},
+				{Header: "to", Value: func(r pluginmgr.UpgradeResult) string { return dash(r.To) }},
 				{Header: "result", Value: upgradeResult},
 			}); err != nil {
 				return err

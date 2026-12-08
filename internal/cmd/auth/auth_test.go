@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/contexts"
 	"go.ed.linuxfoundation.org/lfed/internal/credstore"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 )
 
@@ -64,9 +66,8 @@ func newFixture(t *testing.T, tokenReply reply) *fixture {
 	c := contexts.Context{Name: contexts.Staging, Issuer: srv.URL + "/", Audience: "https://api.staging.test/", ClientID: "client-123"}
 	ios, _, out, errOut := iostreams.Test()
 	fx.f = &cmdutil.Factory{
-		IOStreams:  ios,
-		OutputFlag: "table",
-		Context:    func() (contexts.Context, error) { return c, nil },
+		IOStreams: ios,
+		Context:   func() (contexts.Context, error) { return c, nil },
 	}
 	fx.f.Token = cmdutil.TokenResolver(fx.f)
 	fx.out, fx.errOut = out, errOut
@@ -111,7 +112,7 @@ func jwt(t *testing.T, payload map[string]any) string {
 func TestStatusNotLoggedIn(t *testing.T) {
 	fx := newFixture(t, okToken("at"))
 	err := fx.run(t, "status")
-	if err == nil || err.Error() != `not logged in; run "lfed auth login"` {
+	if !errors.Is(err, authflow.ErrNotLoggedIn) || clierr.ExitCode(err) != 3 || clierr.RunOf(err) != "lfed auth login" {
 		t.Fatalf("err = %v", err)
 	}
 	if fx.out.Len() != 0 {
@@ -119,11 +120,32 @@ func TestStatusNotLoggedIn(t *testing.T) {
 	}
 }
 
+func TestStatusLeavesStateDirectoryPermissionsUnchanged(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix permissions")
+	}
+	fx := newFixture(t, okToken("at"))
+	fx.seed(t, "at", true)
+	if err := os.Chmod(fx.stateDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.run(t, "status"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(fx.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o750 {
+		t.Errorf("auth status changed the directory mode to %o, want 750", got)
+	}
+}
+
 func TestStatusJSON(t *testing.T) {
 	fx := newFixture(t, okToken("at"))
 	exp := time.Now().Add(time.Hour).Truncate(time.Second)
 	fx.seed(t, jwt(t, map[string]any{authflow.UsernameClaim: "jdoe", "iss": "https://issuer.test/", "exp": exp.Unix()}), false)
-	fx.f.OutputFlag = "json"
+	fx.f.JSON = true
 	if err := fx.run(t, "status"); err != nil {
 		t.Fatal(err)
 	}
@@ -133,11 +155,12 @@ func TestStatusJSON(t *testing.T) {
 		Issuer   string    `json:"issuer"`
 		Storage  string    `json:"storage"`
 		Expires  time.Time `json:"expires"`
+		State    string    `json:"access_token_state"`
 	}
 	if err := json.Unmarshal(fx.out.Bytes(), &got); err != nil {
 		t.Fatalf("decode %q: %v", fx.out.String(), err)
 	}
-	if got.Context != "staging" || got.Username != "jdoe" || got.Issuer != "https://issuer.test/" || got.Storage != "keyring" || !got.Expires.Equal(exp) {
+	if got.Context != "staging" || got.Username != "jdoe" || got.Issuer != "https://issuer.test/" || got.Storage != "keyring" || !got.Expires.Equal(exp) || got.State != "valid" {
 		t.Errorf("status = %+v", got)
 	}
 }
@@ -149,10 +172,43 @@ func TestStatusTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := fx.out.String()
-	for _, want := range []string{"USERNAME", "jdoe", "staging", "STORAGE", "file", "ACCESS TOKEN EXPIRES"} {
+	for _, want := range []string{"USERNAME\tjdoe\n", "CONTEXT\tstaging\n", "STORAGE\tfile\n", "ACCESS TOKEN\tvalid\n", "EXPIRES\t"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// status reads the store only. An expired access token with a refresh
+// token is a login, and status MUST NOT spend the refresh token.
+func TestStatusDoesNotRefreshAnExpiredAccessToken(t *testing.T) {
+	fx := newFixture(t, okToken("at-new"))
+	store, err := credstore.New(credstore.Options{Context: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := credstore.Credentials{RefreshToken: "rt", AccessToken: jwt(t, map[string]any{authflow.UsernameClaim: "jdoe"}), AccessTokenExpiry: time.Now().Add(-time.Hour)}
+	if err := store.SaveCredentials(expired, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.run(t, "status"); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if fx.tokenReq != 0 {
+		t.Errorf("status sent %d token requests, want 0", fx.tokenReq)
+	}
+	if !strings.Contains(fx.out.String(), "ACCESS TOKEN\texpired; lfed refreshes it on the next command\n") {
+		t.Errorf("status does not report the expired token:\n%s", fx.out.String())
+	}
+	if after, _, err := store.LoadCredentials(); err != nil || after.AccessToken != expired.AccessToken {
+		t.Errorf("status changed the stored credentials: %+v, %v", after, err)
+	}
+
+	if err := store.SaveCredentials(credstore.Credentials{AccessToken: "at", AccessTokenExpiry: time.Now().Add(-time.Hour)}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.run(t, "status"); !errors.Is(err, authflow.ErrNoRefreshToken) || clierr.ExitCode(err) != 3 {
+		t.Errorf("expired token with no refresh token: %v", err)
 	}
 }
 
@@ -173,10 +229,10 @@ func TestTokenPrintsOnlyToken(t *testing.T) {
 func TestLoginWithTokenThenLogout(t *testing.T) {
 	fx := newFixture(t, okToken("at-1"))
 	fx.f.IOStreams.In = strings.NewReader("  my-refresh-token \n")
-	if err := fx.run(t, "login", "--with-token"); err != nil {
+	if err := fx.run(t, "login", "--token-stdin"); err != nil {
 		t.Fatal(err)
 	}
-	if fx.out.Len() != 0 || !strings.Contains(fx.errOut.String(), "Logged in to staging") {
+	if fx.out.Len() != 0 || fx.errOut.String() != "logged in to staging with the supplied refresh token\n" {
 		t.Errorf("stdout = %q, stderr = %q", fx.out.String(), fx.errOut.String())
 	}
 	if fx.tokenReq != 1 {
@@ -195,10 +251,10 @@ func TestLoginWithTokenThenLogout(t *testing.T) {
 	if err := fx.run(t, "logout"); err != nil {
 		t.Fatal(err)
 	}
-	if fx.errOut.String() != "Logged out of staging.\n" {
+	if fx.errOut.String() != "logged out of staging\n" {
 		t.Errorf("stderr = %q", fx.errOut.String())
 	}
-	if err := fx.run(t, "token"); err == nil || err.Error() != `not logged in; run "lfed auth login"` {
+	if err := fx.run(t, "token"); !errors.Is(err, authflow.ErrNotLoggedIn) {
 		t.Fatalf("token after logout: %v", err)
 	}
 }
@@ -206,7 +262,7 @@ func TestLoginWithTokenThenLogout(t *testing.T) {
 func TestLoginWithTokenRejected(t *testing.T) {
 	fx := newFixture(t, reply{status: http.StatusBadRequest, body: map[string]any{"error": "invalid_grant", "error_description": "Unknown or invalid refresh token."}})
 	fx.f.IOStreams.In = strings.NewReader("bad-token\n")
-	err := fx.run(t, "login", "--with-token", "--insecure-storage")
+	err := fx.run(t, "login", "--token-stdin", "--insecure-storage")
 	if err == nil || err.Error() != "refresh token rejected by the issuer" {
 		t.Fatalf("err = %v", err)
 	}
@@ -220,7 +276,7 @@ func TestLoginWithTokenRejected(t *testing.T) {
 
 func TestLoginWithTokenEmptyStdin(t *testing.T) {
 	fx := newFixture(t, okToken("at"))
-	if err := fx.run(t, "login", "--with-token"); err == nil || !strings.Contains(err.Error(), "no refresh token provided") {
+	if err := fx.run(t, "login", "--token-stdin"); err == nil || !strings.Contains(err.Error(), "no refresh token provided") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -228,7 +284,7 @@ func TestLoginWithTokenEmptyStdin(t *testing.T) {
 func TestInsecureStorageLoginAndStatus(t *testing.T) {
 	fx := newFixture(t, okToken(jwt(t, map[string]any{authflow.UsernameClaim: "jdoe", "exp": time.Now().Add(time.Hour).Unix()})))
 	fx.f.IOStreams.In = strings.NewReader("my-refresh-token\n")
-	if err := fx.run(t, "login", "--with-token", "--insecure-storage"); err != nil {
+	if err := fx.run(t, "login", "--token-stdin", "--insecure-storage"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(fx.credentialsFile()); err != nil {
@@ -242,6 +298,27 @@ func TestInsecureStorageLoginAndStatus(t *testing.T) {
 	}
 	if !strings.Contains(fx.out.String(), "file") {
 		t.Errorf("status table lacks storage \"file\":\n%s", fx.out.String())
+	}
+}
+
+// A program reads the outcome of a command that changes state on stdout.
+// The receipt for a person does not print with it.
+func TestLoginAndLogoutJSON(t *testing.T) {
+	fx := newFixture(t, okToken("at-1"))
+	fx.f.JSON = true
+	fx.f.IOStreams.In = strings.NewReader("rt\n")
+	if err := fx.run(t, "login", "--token-stdin"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fx.out.String(), "{\n  \"context\": \"staging\",\n  \"outcome\": \"logged_in\"\n}\n"; got != want || fx.errOut.Len() != 0 {
+		t.Errorf("login: stdout %q, stderr %q", got, fx.errOut.String())
+	}
+	fx.out.Reset()
+	if err := fx.run(t, "logout"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fx.out.String(), "{\n  \"context\": \"staging\",\n  \"outcome\": \"logged_out\"\n}\n"; got != want || fx.errOut.Len() != 0 {
+		t.Errorf("logout: stdout %q, stderr %q", got, fx.errOut.String())
 	}
 }
 

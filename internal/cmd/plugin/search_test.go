@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"go.ed.linuxfoundation.org/lfed/internal/config"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 func writeCatalog(t *testing.T, dir, file string, names ...string) string {
@@ -124,7 +126,7 @@ func TestSearchMarksInstalledFromSameCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"monkeysay        0.2.0", "acme/deploy      -"} {
+	for _, want := range []string{"monkeysay\t0.2.0\t", "acme/deploy\t-\t"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table missing %q:\n%s", want, out)
 		}
@@ -133,7 +135,7 @@ func TestSearchMarksInstalledFromSameCatalog(t *testing.T) {
 
 func TestSearchSkipsBrokenCatalog(t *testing.T) {
 	_, cfg := searchSetup(t)
-	cfg.Catalogs["broken"] = config.Catalog{Ref: "/does/not/exist.json"}
+	cfg.Catalogs["broken"] = config.Catalog{Ref: filepath.Join(t.TempDir(), "missing.json")}
 	out, errOut, err := search(t, cfg, "json", "deploy")
 	if err != nil || strings.Join(names(t, out), ",") != "acme/deploy" {
 		t.Fatalf("out=%s err=%v", out, err)
@@ -141,12 +143,47 @@ func TestSearchSkipsBrokenCatalog(t *testing.T) {
 	if !strings.Contains(errOut, "warning: skipped plugin catalog broken") {
 		t.Errorf("stderr = %q", errOut)
 	}
+	out, errOut, err = search(t, cfg, "json", "zzz")
+	if err != nil || strings.TrimSpace(out) != "[]" || !strings.Contains(errOut, "warning: skipped plugin catalog broken") {
+		t.Errorf("partial search without matches: stdout=%q stderr=%q err=%v", out, errOut, err)
+	}
 }
 
-func TestSearchNoMatchFails(t *testing.T) {
+func TestSearchAllCatalogsFailed(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LFED_PLUGIN_DIR", dir)
+	t.Setenv("LFED_CATALOG", filepath.Join(dir, "missing.json"))
+	broken := filepath.Join(dir, "broken.json")
+	if err := os.WriteFile(broken, []byte("!"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Catalogs: map[string]config.Catalog{"acme": {Ref: broken}}}
+	out, errOut, err := search(t, cfg, "json", "deploy")
+	if clierr.ExitCode(err) == 0 || out != "" || errOut != "" {
+		t.Fatalf("stdout=%q stderr=%q err=%v; want only a returned error", out, errOut, err)
+	}
+	var syntax *json.SyntaxError
+	if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &syntax) {
+		t.Errorf("lost catalog load errors: %v", err)
+	}
+	for _, alias := range []string{"default", "acme"} {
+		if !strings.Contains(err.Error(), "plugin catalog "+alias+":") {
+			t.Errorf("error does not name catalog %s: %v", alias, err)
+		}
+	}
+}
+
+// A search with no match is an answer, not a failure: exit 0, no line on
+// stdout for a pipe, and [] for a program.
+func TestSearchNoMatchSucceeds(t *testing.T) {
 	_, cfg := searchSetup(t)
-	if _, _, err := search(t, cfg, "table", "zzz"); err == nil || !strings.Contains(err.Error(), `no plugins match "zzz"`) {
-		t.Errorf("err = %v", err)
+	out, errOut, err := search(t, cfg, "table", "zzz")
+	if err != nil || out != "" || errOut != "No plugins match \"zzz\".\n" {
+		t.Errorf("table: err = %v, stdout = %q, stderr = %q", err, out, errOut)
+	}
+	out, errOut, err = search(t, cfg, "json", "zzz")
+	if err != nil || strings.TrimSpace(out) != "[]" || errOut != "" {
+		t.Errorf("json: err = %v, stdout = %q, stderr = %q", err, out, errOut)
 	}
 }
 
@@ -165,7 +202,7 @@ func TestSearchJQ(t *testing.T) {
 
 func TestSearchRequiresText(t *testing.T) {
 	_, cfg := searchSetup(t)
-	if _, _, err := search(t, cfg, "table"); err == nil || !strings.Contains(err.Error(), "accepts 1 arg") {
+	if _, _, err := search(t, cfg, "table"); err == nil || !strings.Contains(err.Error(), "missing argument") {
 		t.Errorf("no argument: err = %v", err)
 	}
 	for _, q := range []string{"", "  "} {

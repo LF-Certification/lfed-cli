@@ -73,7 +73,7 @@ func writeFakeManifest(t *testing.T, dir, name string, m sdkplugin.Manifest) {
 func testFactory(t *testing.T) (*cmdutil.Factory, *bytes.Buffer) {
 	t.Helper()
 	ios, _, _, errOut := iostreams.Test()
-	return &cmdutil.Factory{IOStreams: ios, Version: "0.1.0", OutputFlag: "json"}, errOut
+	return &cmdutil.Factory{IOStreams: ios, Version: "0.1.0", JSON: true}, errOut
 }
 
 func TestLookup(t *testing.T) {
@@ -147,10 +147,8 @@ func TestRemove(t *testing.T) {
 	}
 
 	for _, name := range badNames {
-		err := Remove(name)
-		var notFound *NotFoundError
-		if !errors.As(err, &notFound) {
-			t.Errorf("Remove(%q): err = %v, want *NotFoundError", name, err)
+		if removed, err := Remove(name); removed || err != nil {
+			t.Errorf("Remove(%q) = %v, %v; want false and no error", name, removed, err)
 		}
 	}
 	for _, p := range []string{canary, filepath.Join(dir, "alpha", ManifestFile)} {
@@ -163,16 +161,15 @@ func TestRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"alpha", "broken"} {
-		if err := Remove(name); err != nil {
-			t.Fatalf("Remove(%q): %v", name, err)
+		if removed, err := Remove(name); !removed || err != nil {
+			t.Fatalf("Remove(%q) = %v, %v", name, removed, err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s still present: %v", name, err)
 		}
 	}
-	var notFound *NotFoundError
-	if err := Remove("alpha"); !errors.As(err, &notFound) {
-		t.Errorf("second Remove: err = %v, want *NotFoundError", err)
+	if removed, err := Remove("alpha"); removed || err != nil {
+		t.Errorf("second Remove = %v, %v; want false and no error: the plugin is gone already", removed, err)
 	}
 }
 
@@ -281,7 +278,7 @@ func TestInstallFromFile(t *testing.T) {
 		t.Errorf("plugin dir after reinstall = %v, want only hello", entries)
 	}
 
-	if err := Remove("hello"); err != nil {
+	if _, err := Remove("hello"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Lookup("hello"); err == nil {

@@ -18,6 +18,7 @@ import (
 
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/contexts"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
 	sdkplugin "go.ed.linuxfoundation.org/lfed/sdk/plugin"
@@ -28,7 +29,7 @@ const execHelperEnv = "LFED_TEST_EXEC_HELPER"
 func execFactory(t *testing.T) (*cmdutil.Factory, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	ios, _, out, errOut := iostreams.Test()
-	f := &cmdutil.Factory{IOStreams: ios, Version: "0.1.0", OutputFlag: "table"}
+	f := &cmdutil.Factory{IOStreams: ios, Version: "0.1.0"}
 	f.Context = func() (contexts.Context, error) { return contexts.Lookup("staging") }
 	f.Token = func(context.Context) (string, error) {
 		t.Fatal("plugin dispatch resolved the token")
@@ -84,7 +85,7 @@ func TestEnv(t *testing.T) {
 	}{
 		{
 			name: "context",
-			spec: EnvSpec{LfedVersion: "0.1.0", Context: c, HasContext: true, Mode: output.JSON, JQ: ".name", Reexec: "/usr/bin/lfed", Debug: true},
+			spec: EnvSpec{LfedVersion: "0.1.0", Context: c, HasContext: true, Mode: output.JSON, JQ: ".name", Reexec: "/usr/bin/lfed", Debug: true, Quiet: true, NoColor: true},
 			want: []string{
 				"LFED_CLI_VERSION=0.1.0",
 				"LFED_CONTEXT=dev",
@@ -93,6 +94,8 @@ func TestEnv(t *testing.T) {
 				"LFED_JQ=.name",
 				"LFED_REEXEC=/usr/bin/lfed",
 				"LFED_DEBUG=1",
+				"LFED_QUIET=1",
+				"NO_COLOR=1",
 			},
 		},
 		{
@@ -106,6 +109,7 @@ func TestEnv(t *testing.T) {
 				"LFED_JQ=",
 				"LFED_REEXEC=/usr/bin/lfed",
 				"LFED_DEBUG=",
+				"LFED_QUIET=",
 			},
 		},
 	}
@@ -115,13 +119,6 @@ func TestEnv(t *testing.T) {
 				t.Errorf("Env = %v, want %v", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestExitCodeUsageError(t *testing.T) {
-	err := fmt.Errorf("wrapped: %w", &cmdutil.UsageError{Err: errors.New("unknown flag")})
-	if ExitCode(err) != 2 {
-		t.Errorf("ExitCode = %d, want 2", ExitCode(err))
 	}
 }
 
@@ -210,8 +207,8 @@ func TestRunRejectsIncompatibleHost(t *testing.T) {
 	f.Version = "9.0.0"
 	err := Run(context.Background(), f, "hello", nil)
 	var incompatible *IncompatibleError
-	if !errors.As(err, &incompatible) || ExitCode(err) != 2 {
-		t.Errorf("Run with lfed CLI 9.0.0: err = %v, want IncompatibleError (exit 2)", err)
+	if !errors.As(err, &incompatible) || clierr.ExitCode(err) != 5 || clierr.RunOf(err) != "lfed plugin upgrade hello" {
+		t.Errorf("Run with lfed CLI 9.0.0: err = %v, want IncompatibleError, exit 5 and the upgrade command", err)
 	}
 }
 

@@ -1,11 +1,42 @@
 package root
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
+
+// exitCodes renders the table that lfed and the plugin SDK exit by, so the
+// help text cannot disagree with the code.
+func exitCodes() string {
+	var b strings.Builder
+	b.WriteString("lfed exits with one of these codes. A release does not renumber them.\n\n")
+	for _, e := range clierr.Table {
+		fmt.Fprintf(&b, "%-4d %-14s %s\n", e.Exit, e.Code, e.Meaning)
+	}
+	b.WriteString(cmdutil.Long(`
+
+		The message of an error is on stderr. When a command corrects the
+		error, a second line names it: "run: <command>".
+
+		With --json, an error is one line of JSON on stderr:
+
+		    {"error":{"code":"NOT_FOUND","message":"...","run":"..."}}
+
+		"code" is the name in the second column. "run" is absent when no
+		command corrects the error.
+
+		lfed reserves the codes 7 to 9. A plugin command exits with the exit
+		code of the plugin. A plugin uses the codes in the table for the
+		same meanings, and 10 or more for a code of its own.
+	`))
+	return b.String()
+}
 
 func helpTopics() []*cobra.Command {
 	return []*cobra.Command{
@@ -37,13 +68,15 @@ func helpTopics() []*cobra.Command {
 				    config.yaml "catalogs.default.ref" sets the same value.
 
 				LFED_DEBUG
-				    Set to any value to print debug output on stderr.
+				    Set to any value to print debug output on stderr. The
+				    --verbose flag does the same for one command.
 
-				LFED_NO_UPDATE_NOTIFIER
-				    Set to any value to disable the check for a newer lfed
-				    release. Without it, lfed checks at most once in 24 hours
-				    when stdout and stderr are terminals, and prints a notice
-				    on stderr.
+				LFED_NO_UPDATE_NOTIFIER, CI
+				    Set either to any value to disable the check for a newer
+				    lfed release. Without them, lfed checks at most once in 24
+				    hours when stdout and stderr are terminals, and prints a
+				    notice on stderr. --quiet and --json disable the check for
+				    one command. Help and shell completion do not run it.
 
 				GITHUB_TOKEN, GH_TOKEN
 				    A token for ghcr.io. The token MUST have the read:packages
@@ -55,7 +88,9 @@ func helpTopics() []*cobra.Command {
 				    token to the GitHub API, which limits requests without one.
 
 				NO_COLOR, CLICOLOR=0, TERM=dumb
-				    Disable colour. CLICOLOR_FORCE enables colour without a terminal.
+				    Disable colour. CLICOLOR_FORCE enables colour without a
+				    terminal. The --no-color flag disables colour for one
+				    command. lfed decides for stdout and stderr separately.
 
 				lfed sets these variables for a plugin.
 
@@ -69,10 +104,13 @@ func helpTopics() []*cobra.Command {
 				    The API base URL of the active context, or empty.
 
 				LFED_OUTPUT
-				    The value of --output. Default: table.
+				    "json" when --json or --jq is set, or "table".
 
 				LFED_JQ
 				    The value of --jq, or empty.
+
+				LFED_QUIET
+				    "1" when --quiet is set, or empty.
 
 				LFED_REEXEC
 				    The path of the lfed executable. A plugin runs
@@ -80,22 +118,20 @@ func helpTopics() []*cobra.Command {
 
 				LFED_DEBUG
 				    "1" when debug output is on, or empty.
+
+				NO_COLOR
+				    "1" when --no-color is set. Without the flag, lfed passes
+				    the value that it received.
+
+				These variables carry the flags that the user gave before the
+				plugin name. A plugin built with the SDK also accepts --json,
+				--jq, --quiet, --verbose and --no-color after its name.
 			`),
 		},
 		{
 			Use:   "exit-codes",
 			Short: "Exit codes of lfed and plugin commands",
-			Long: cmdutil.Long(`
-				lfed exits with one of these codes.
-
-				0    Success.
-				1    An error. The message is on stderr.
-				2    A usage error: an unknown command, a bad flag, a missing
-				     argument, or a plugin that does not support this lfed.
-				130  SIGINT or SIGTERM stopped the command.
-
-				A plugin command exits with the exit code of the plugin.
-			`),
+			Long:  exitCodes(),
 		},
 		{
 			Use:   "plugins",

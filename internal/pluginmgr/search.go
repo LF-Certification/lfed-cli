@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 // SearchResult is one catalog entry that matched a search. Catalog is the
@@ -51,13 +52,14 @@ func ParseQuery(q string) (alias, text string, scoped bool, err error) {
 
 // Search matches query against the name, summary and owner of each entry
 // in the configured catalogs, case-insensitively. Name matches sort first.
+// Load failures are warnings if any catalog loaded, and errors otherwise.
 func Search(ctx context.Context, f *cmdutil.Factory, query string, opts Options) ([]SearchResult, []CatalogWarning, error) {
 	alias, text, scoped, err := ParseQuery(query)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !scoped && strings.TrimSpace(text) == "" {
-		return nil, nil, &cmdutil.UsageError{Err: errors.New("search text is empty; pass <text>, or <catalog>/ to list a catalog")}
+		return nil, nil, clierr.New(clierr.Usage, "search text is empty; pass <text>, or <catalog>/ to list a catalog")
 	}
 	aliases := []string{alias}
 	if !scoped {
@@ -96,6 +98,13 @@ func Search(ctx context.Context, f *cmdutil.Factory, query string, opts Options)
 			}
 			results = append(results, r)
 		}
+	}
+	if len(warnings) > 0 && len(warnings) == len(aliases) {
+		errs := make([]error, len(warnings))
+		for i, w := range warnings {
+			errs[i] = fmt.Errorf("plugin catalog %s: %w", CatalogLabel(w.Alias), w.Err)
+		}
+		return nil, nil, errors.Join(errs...)
 	}
 	sort.SliceStable(results, func(i, j int) bool {
 		ni, nj := strings.Contains(results[i].Name, text), strings.Contains(results[j].Name, text)

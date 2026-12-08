@@ -16,28 +16,37 @@ var cols = []Column[row]{
 	{Header: "count", Value: func(r row) string { return string(rune('0' + r.Count)) }},
 }
 
-func TestPrintTableEmptyListPrintsHeaderOnly(t *testing.T) {
-	var buf bytes.Buffer
-	if err := Print(Printer{Out: &buf, Mode: Table}, []row(nil), cols); err != nil {
-		t.Fatal(err)
-	}
-	if got := buf.String(); got != "NAME  COUNT\n" {
-		t.Fatalf("got %q", got)
+func TestPrintTableEmptyListPrintsNothing(t *testing.T) {
+	for _, tty := range []bool{true, false} {
+		var buf bytes.Buffer
+		if err := Print(Printer{Out: &buf, Mode: Table, TTY: tty}, []row(nil), cols); err != nil {
+			t.Fatal(err)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("tty=%v: got %q; an empty list MUST print no line", tty, buf.String())
+		}
 	}
 }
 
-func TestPrintTableAlignsColumns(t *testing.T) {
+func TestPrintTableOnTerminalAlignsColumnsUnderHeader(t *testing.T) {
 	var buf bytes.Buffer
 	rows := []row{{"a", 1}, {"longer", 2}}
+	if err := Print(Printer{Out: &buf, Mode: Table, TTY: true}, rows, cols); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), "NAME    COUNT\na       1\nlonger  2\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestPrintTablePipedIsTabSeparatedWithoutHeader(t *testing.T) {
+	var buf bytes.Buffer
+	rows := []row{{"a b", 1}, {"tab\there\nline", 2}}
 	if err := Print(Printer{Out: &buf, Mode: Table}, rows, cols); err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("lines = %d: %q", len(lines), buf.String())
-	}
-	if idx := strings.Index(lines[1], "1"); idx != strings.Index(lines[2], "2") {
-		t.Fatalf("columns misaligned: %q", buf.String())
+	if got, want := buf.String(), "a b\t1\ntab here line\t2\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
@@ -51,47 +60,14 @@ func TestPrintJSONEmptyListIsArray(t *testing.T) {
 	}
 }
 
-func TestPrintOneTableAndJSON(t *testing.T) {
-	var buf bytes.Buffer
-	if err := PrintOne(Printer{Out: &buf, Mode: Table}, row{"a", 1}, cols); err != nil {
-		t.Fatal(err)
-	}
-	if got := buf.String(); got != "NAME  COUNT\na     1\n" {
-		t.Fatalf("table: %q", got)
-	}
-	buf.Reset()
-	if err := PrintOne(Printer{Out: &buf, Mode: JSON}, row{"a", 1}, cols); err != nil {
-		t.Fatal(err)
-	}
-	if got := buf.String(); got != "{\n  \"name\": \"a\",\n  \"count\": 1\n}\n" {
-		t.Fatalf("json: %q", got)
-	}
-}
-
 func TestParseMode(t *testing.T) {
 	if m, err := ParseMode(""); err != nil || m != Table {
 		t.Fatalf("empty: %v %v", m, err)
 	}
-	if _, err := ParseMode("xml"); err == nil {
-		t.Fatal("xml accepted")
-	}
-}
-
-func TestPrintYAMLFollowsJSONTags(t *testing.T) {
-	var buf bytes.Buffer
-	if err := Print(Printer{Out: &buf, Mode: YAML}, []row{{Name: "a", Count: 2}}, cols); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := buf.String(); got != "- name: a\n  count: 2\n" {
-		t.Fatalf("got %q", got)
-	}
-	buf.Reset()
-	if err := Print(Printer{Out: &buf, Mode: YAML}, []row(nil), cols); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(buf.String()); got != "[]" {
-		t.Fatalf("empty list: %q", got)
+	for _, bad := range []string{"xml", "yaml"} {
+		if _, err := ParseMode(bad); err == nil {
+			t.Fatalf("%s accepted", bad)
+		}
 	}
 }
 
@@ -127,21 +103,28 @@ func TestPrintJQInvalidExpressionErrors(t *testing.T) {
 	}
 }
 
-func TestPrintDetail(t *testing.T) {
+func TestPrintOne(t *testing.T) {
 	detail := []Column[row]{
 		{Header: "name", Value: func(r row) string { return r.Name }},
 		{Header: "empty", Value: func(row) string { return "" }},
 		{Header: "long header", Value: func(row) string { return "x" }},
 	}
 	var buf bytes.Buffer
-	if err := PrintDetail(Printer{Out: &buf, Mode: Table}, row{"a", 1}, detail); err != nil {
+	if err := PrintOne(Printer{Out: &buf, Mode: Table, TTY: true}, row{"a", 1}, detail); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := buf.String(), "NAME         a\nLONG HEADER  x\n"; got != want {
-		t.Fatalf("table = %q, want %q", got, want)
+		t.Fatalf("terminal = %q, want %q", got, want)
 	}
 	buf.Reset()
-	if err := PrintDetail(Printer{Out: &buf, Mode: JSON}, row{"a", 1}, detail); err != nil {
+	if err := PrintOne(Printer{Out: &buf, Mode: Table}, row{"a", 1}, detail); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), "NAME\ta\nLONG HEADER\tx\n"; got != want {
+		t.Fatalf("piped = %q, want %q", got, want)
+	}
+	buf.Reset()
+	if err := PrintOne(Printer{Out: &buf, Mode: JSON}, row{"a", 1}, detail); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(buf.String()); got != "{\n  \"name\": \"a\",\n  \"count\": 1\n}" {

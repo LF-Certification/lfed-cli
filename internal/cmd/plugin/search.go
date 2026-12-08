@@ -1,13 +1,12 @@
 package plugin
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
+	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
 type searchRow struct {
@@ -32,25 +31,35 @@ func newSearchCmd(f *cmdutil.Factory) *cobra.Command {
 			A <catalog>/ prefix searches only that catalog: "acme/" lists every
 			plugin in catalog acme. The NAME column is the argument that
 			"lfed plugin install" takes.
+
+			A search with no match is a success: it prints no line on stdout,
+			and [] with --json. lfed skips a catalog that it cannot read and
+			prints a warning. The search fails when lfed can read no catalog.
 		`),
-		Args: cobra.ExactArgs(1),
+		Example: cmdutil.Examples(`
+			# Find a plugin
+			$ lfed plugin search monkey
+
+			# List every plugin in the catalog acme
+			$ lfed plugin search acme/
+
+			# Print the install names
+			$ lfed plugin search monkey --jq '.[].name'
+		`),
+		Args: usage.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := f.Printer()
-			if err != nil {
-				return err
-			}
 			query := args[0]
-			stop := f.IOStreams.StartProgress("Searching plugin catalogs")
+			stop := f.StartProgress("Searching plugin catalogs")
 			results, warnings, err := pluginmgr.Search(cmd.Context(), f, query, opts)
 			stop()
 			if err != nil {
 				return err
 			}
 			for _, w := range warnings {
-				fmt.Fprintf(f.IOStreams.ErrOut, "warning: skipped plugin catalog %s: %v\n", pluginmgr.CatalogLabel(w.Alias), w.Err)
+				f.Warnf("skipped plugin catalog %s: %v", pluginmgr.CatalogLabel(w.Alias), w.Err)
 			}
 			if len(results) == 0 {
-				return fmt.Errorf("no plugins match %q", query)
+				f.Notef("No plugins match %q.", query)
 			}
 			rows := make([]searchRow, 0, len(results))
 			for _, r := range results {
@@ -59,7 +68,7 @@ func newSearchCmd(f *cmdutil.Factory) *cobra.Command {
 					Owner: r.Owner, Homepage: r.Homepage, Ref: r.Ref, Installed: r.Installed,
 				})
 			}
-			return output.Print(p, rows, []output.Column[searchRow]{
+			return output.Print(f.Printer(), rows, []output.Column[searchRow]{
 				{Header: "name", Value: func(r searchRow) string { return r.Name }},
 				{Header: "installed", Value: func(r searchRow) string { return dash(r.Installed) }},
 				{Header: "owner", Value: func(r searchRow) string { return r.Owner }},

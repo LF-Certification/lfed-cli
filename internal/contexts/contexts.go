@@ -1,9 +1,9 @@
 package contexts
 
 import (
-	"errors"
-	"fmt"
 	"strings"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 type Name string
@@ -54,7 +54,9 @@ var table = []Context{
 	},
 }
 
-var ErrNoContext = errors.New("no context set; run `lfed context use <dev|staging|prod>`")
+// ErrNoContext is a usage error: the command needs a context and the
+// flag, the variable and the config file give none.
+var ErrNoContext error = clierr.New(clierr.Usage, "no context is set").WithRun("lfed context use <dev|staging|prod>")
 
 func All() []Context {
 	out := make([]Context, len(table))
@@ -76,7 +78,7 @@ func Lookup(name string) (Context, error) {
 			return c, nil
 		}
 	}
-	return Context{}, fmt.Errorf("unknown context %q; expected one of %s", name, strings.Join(Names(), ", "))
+	return Context{}, clierr.Errorf(clierr.Usage, "unknown context %q; expected one of %s", name, strings.Join(Names(), ", "))
 }
 
 func Resolve(flag, env, stored string) (Context, error) {

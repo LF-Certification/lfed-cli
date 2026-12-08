@@ -9,6 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
+	"go.ed.linuxfoundation.org/lfed/sdk/config"
+	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
 )
 
@@ -49,12 +52,15 @@ func TestMetadataPrintsManifest(t *testing.T) {
 func TestPreparePersistentFlags(t *testing.T) {
 	root := tree()
 	Prepare(root, Manifest{Name: "demo"})
-	for _, name := range []string{"output", "jq"} {
-		if root.PersistentFlags().Lookup(name) == nil {
+	for _, name := range []string{"json", "jq", "quiet", "verbose", "no-color"} {
+		f := root.PersistentFlags().Lookup(name)
+		if f == nil {
 			t.Errorf("flag %q missing", name)
+		} else if f.Shorthand != "" {
+			t.Errorf("flag %q has the short form -%s; a plugin command owns the short forms", name, f.Shorthand)
 		}
 	}
-	for _, name := range []string{"context", "yes", "insecure-storage"} {
+	for _, name := range []string{"output", "context", "yes", "insecure-storage"} {
 		if root.PersistentFlags().Lookup(name) != nil {
 			t.Errorf("flag %q should not exist", name)
 		}
@@ -63,27 +69,80 @@ func TestPreparePersistentFlags(t *testing.T) {
 
 func TestPrepareKeepsPluginFlags(t *testing.T) {
 	root := tree()
-	root.PersistentFlags().StringP("output", "o", "yaml", "custom")
 	root.PersistentFlags().String("jq", ".custom", "custom")
 	Prepare(root, Manifest{Name: "demo"})
-	if got := root.PersistentFlags().Lookup("output").DefValue; got != "yaml" {
-		t.Errorf("output default %q", got)
-	}
 	if got := root.PersistentFlags().Lookup("jq").DefValue; got != ".custom" {
 		t.Errorf("jq default %q", got)
 	}
 }
 
-func TestFlagErrorExits2(t *testing.T) {
-	for _, reexec := range []string{"", "/usr/local/bin/lfed"} {
-		t.Setenv("LFED_REEXEC", reexec)
-		root := tree()
-		var errOut bytes.Buffer
-		root.SetErr(&errOut)
-		code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"targets", "list", "--bogus"})
-		if code != 2 || !strings.Contains(errOut.String(), "unknown flag: --bogus") {
-			t.Fatalf("LFED_REEXEC=%q: exit %d stderr %q", reexec, code, errOut.String())
+// A plugin command MAY use -q and -v: Prepare registers the long forms only.
+func TestPluginCommandKeepsShortFlags(t *testing.T) {
+	root := tree()
+	var quality string
+	root.AddCommand(&cobra.Command{Use: "init", RunE: func(*cobra.Command, []string) error { return nil }})
+	init, _, _ := root.Find([]string{"init"})
+	init.Flags().StringVarP(&quality, "quality", "q", "", "quality")
+	init.Flags().BoolP("volumes", "v", false, "volumes")
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"init", "-q", "prod", "-v"}); code != 0 || quality != "prod" {
+		t.Fatalf("exit %d quality %q", code, quality)
+	}
+}
+
+func TestUsageErrorsExit2(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"unknown flag":            {[]string{"targets", "list", "--bogus"}, "unknown flag: --bogus"},
+		"unknown command":         {[]string{"nosuch"}, `unknown command "nosuch" for "lfed`},
+		"unknown nested command":  {[]string{"targets", "lst"}, `did you mean "list"?`},
+		"extra argument on a cmd": {[]string{"__metadata", "x"}, `unexpected argument "x"`},
+	} {
+		for _, reexec := range []string{"", "/usr/local/bin/lfed"} {
+			t.Run(name, func(t *testing.T) {
+				t.Setenv("LFED_REEXEC", reexec)
+				root := tree()
+				var errOut bytes.Buffer
+				root.SetErr(&errOut)
+				code := run(context.Background(), root, Manifest{Name: "demo"}, tc.args)
+				if code != 2 || !strings.Contains(errOut.String(), tc.want) || !strings.Contains(errOut.String(), "\nrun: lfed") {
+					t.Fatalf("LFED_REEXEC=%q: exit %d stderr %q", reexec, code, errOut.String())
+				}
+			})
 		}
+	}
+}
+
+func TestGroupWithoutArgumentPrintsHelpAndExits0(t *testing.T) {
+	root := tree()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"targets"}); code != 0 || !strings.Contains(out.String(), "List targets") {
+		t.Fatalf("exit %d stdout %q", code, out.String())
+	}
+}
+
+func TestErrorCodeSetsExitCodeAndJSONForm(t *testing.T) {
+	failing := func() *cobra.Command {
+		root := tree()
+		root.AddCommand(&cobra.Command{Use: "get", RunE: func(*cobra.Command, []string) error {
+			return clierr.New(clierr.NotFound, "no target x").WithRun("lfed demo targets list")
+		}})
+		return root
+	}
+	root := failing()
+	var errOut bytes.Buffer
+	root.SetErr(&errOut)
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"get"}); code != 4 || errOut.String() != "lfed-demo: no target x\nrun: lfed demo targets list\n" {
+		t.Fatalf("plain: exit %d stderr %q", code, errOut.String())
+	}
+	root = failing()
+	errOut.Reset()
+	root.SetErr(&errOut)
+	want := `{"error":{"code":"NOT_FOUND","message":"no target x","run":"lfed demo targets list"}}` + "\n"
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"get", "--json"}); code != 4 || errOut.String() != want {
+		t.Fatalf("json: exit %d stderr %q", code, errOut.String())
 	}
 }
 
@@ -101,22 +160,24 @@ func TestCanceledRunExits130(t *testing.T) {
 	}
 }
 
-func TestOutputFlagDefaultsFromEnv(t *testing.T) {
+func TestJSONFlagDefaultsFromEnv(t *testing.T) {
 	t.Setenv("LFED_OUTPUT", "json")
 	var seen output.Printer
 	if code := run(context.Background(), probeTree(&seen), Manifest{Name: "demo"}, []string{"probe"}); code != 0 || seen.Mode != output.JSON {
 		t.Fatalf("env default: exit %d mode %q", code, seen.Mode)
 	}
-	if code := run(context.Background(), probeTree(&seen), Manifest{Name: "demo"}, []string{"probe", "-o", "table"}); code != 0 || seen.Mode != output.Table {
+	if code := run(context.Background(), probeTree(&seen), Manifest{Name: "demo"}, []string{"probe", "--json=false"}); code != 0 || seen.Mode != output.Table {
 		t.Fatalf("flag override: exit %d mode %q", code, seen.Mode)
 	}
-	if code := run(context.Background(), probeTree(&seen), Manifest{Name: "demo"}, []string{"probe", "-o", "xml"}); code != 1 {
-		t.Fatalf("invalid mode accepted: exit %d", code)
+	t.Setenv("LFED_OUTPUT", "table")
+	if code := run(context.Background(), probeTree(&seen), Manifest{Name: "demo"}, []string{"probe", "--json"}); code != 0 || seen.Mode != output.JSON {
+		t.Fatalf("flag: exit %d mode %q", code, seen.Mode)
 	}
 }
 
-func TestInvalidOutputEnvFallsBackToTable(t *testing.T) {
-	t.Setenv("LFED_OUTPUT", "xml")
+// An lfed before 0.5 can send "yaml". The plugin then prints a table.
+func TestUnknownOutputEnvFallsBackToTable(t *testing.T) {
+	t.Setenv("LFED_OUTPUT", "yaml")
 	var seen output.Printer
 	if code := run(context.Background(), probeTree(&seen), Manifest{Name: "demo"}, []string{"probe"}); code != 0 || seen.Mode != output.Table {
 		t.Fatalf("exit %d mode %q", code, seen.Mode)
@@ -142,17 +203,6 @@ func TestPrinterJQImpliesJSON(t *testing.T) {
 	}
 }
 
-func TestPrinterJQWithYAMLIsUsageError(t *testing.T) {
-	var seen output.Printer
-	root := probeTree(&seen)
-	var errOut bytes.Buffer
-	root.SetErr(&errOut)
-	code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"probe", "-o", "yaml", "--jq", ".x"})
-	if code != 2 || !strings.Contains(errOut.String(), "--jq cannot be combined with -o yaml") {
-		t.Fatalf("exit %d stderr %q", code, errOut.String())
-	}
-}
-
 func TestPrinterWritesToCommandOut(t *testing.T) {
 	var seen output.Printer
 	root := probeTree(&seen)
@@ -161,8 +211,160 @@ func TestPrinterWritesToCommandOut(t *testing.T) {
 	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"probe"}); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	if seen.Out != &out {
-		t.Fatalf("printer out %T, want command out", seen.Out)
+	if seen.Out != &out || seen.TTY {
+		t.Fatalf("printer out %T tty %v, want the command out and no terminal", seen.Out, seen.TTY)
+	}
+}
+
+// The flags reach code that holds no command: config.Quiet, config.Debug
+// and the colour of an IOStreams built before the flags were parsed.
+func TestQuietVerboseAndNoColorReachTheProcess(t *testing.T) {
+	t.Setenv("LFED_QUIET", "")
+	t.Setenv("LFED_DEBUG", "")
+	ios := &iostreams.IOStreams{}
+	ios.SetColorEnabled(true)
+	for _, tc := range []struct {
+		args                 string
+		quiet, debug, colour bool
+	}{
+		{"", false, false, true},
+		{"--quiet", true, false, true},
+		{"--quiet --verbose", false, true, true},
+		{"--no-color", false, false, false},
+		// The flags of one run do not leak into the next.
+		{"", false, false, true},
+	} {
+		var quiet, debug, colour bool
+		root := tree()
+		root.AddCommand(&cobra.Command{Use: "probe", RunE: func(*cobra.Command, []string) error {
+			quiet, debug, colour = config.Quiet(), config.Debug(), ios.ColorEnabled()
+			return nil
+		}})
+		code := run(context.Background(), root, Manifest{Name: "demo"}, append([]string{"probe"}, strings.Fields(tc.args)...))
+		if code != 0 || quiet != tc.quiet || debug != tc.debug || colour != tc.colour {
+			t.Errorf("%q: exit %d quiet %v debug %v colour %v, want %v %v %v", tc.args, code, quiet, debug, colour, tc.quiet, tc.debug, tc.colour)
+		}
+	}
+	t.Setenv("LFED_QUIET", "1")
+	if !config.Quiet() {
+		t.Error("LFED_QUIET from lfed did not apply")
+	}
+}
+
+// A mistake in --jq MUST NOT surface after the command changed something.
+func TestBadJQIsAUsageErrorBeforeTheCommandWorks(t *testing.T) {
+	var worked bool
+	root := tree()
+	var errOut bytes.Buffer
+	root.SetErr(&errOut)
+	root.AddCommand(&cobra.Command{Use: "write", RunE: func(cmd *cobra.Command, _ []string) error {
+		if _, err := Printer(cmd); err != nil {
+			return err
+		}
+		worked = true
+		return nil
+	}})
+	code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"write", "--jq", ".["})
+	if code != 2 || worked || !strings.Contains(errOut.String(), `"code":"USAGE"`) || !strings.Contains(errOut.String(), `"run":"lfed-demo write --help"`) {
+		t.Fatalf("exit %d, worked %v, stderr %q", code, worked, errOut.String())
+	}
+}
+
+func TestRequiredFlagIsAUsageError(t *testing.T) {
+	root := tree()
+	var errOut bytes.Buffer
+	root.SetErr(&errOut)
+	set := &cobra.Command{Use: "set", RunE: func(*cobra.Command, []string) error { return nil }}
+	set.Flags().Int("replicas", 0, "replicas")
+	_ = set.MarkFlagRequired("replicas")
+	root.AddCommand(set)
+	code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"set"})
+	if want := "lfed-demo: required flag(s) \"replicas\" not set\nrun: lfed-demo set --help\n"; code != 2 || errOut.String() != want {
+		t.Fatalf("exit %d, stderr %q, want %q", code, errOut.String(), want)
+	}
+}
+
+// The help text and the JSON help describe the plugin, not the caller: a
+// flag default MUST NOT follow LFED_OUTPUT.
+func TestHelpJSONDoesNotFollowTheEnvironment(t *testing.T) {
+	t.Setenv("LFED_OUTPUT", "json")
+	root := tree()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"targets", "list", "--help"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	var doc struct {
+		Path        string `json:"path"`
+		GlobalFlags []struct {
+			Name, Default string
+		} `json:"global_flags"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("lfed passed LFED_OUTPUT=json but the help is not JSON: %v\n%s", err, out.String())
+	}
+	if doc.Path != "lfed-demo targets list" {
+		t.Errorf("path = %q", doc.Path)
+	}
+	for _, f := range doc.GlobalFlags {
+		if f.Name == "json" && f.Default != "false" {
+			t.Errorf("--json default = %q; it follows the environment", f.Default)
+		}
+	}
+}
+
+func TestHelpSubcommandHonorsOutputFlags(t *testing.T) {
+	t.Setenv("LFED_REEXEC", "/usr/local/bin/lfed")
+	for _, verb := range [][]string{{"help", "targets", "list"}, {"targets", "list", "--help"}} {
+		root := tree()
+		var out, stderr bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&stderr)
+		args := append(verb, "--jq", ".path")
+		if code := run(context.Background(), root, Manifest{Name: "demo"}, args); code != 0 || out.String() != "lfed demo targets list\n" {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out.String(), stderr.String())
+		}
+	}
+}
+
+// Under lfed the plugin root is not the cobra root. It keeps its help
+// command and the positional part of its usage line.
+func TestUnderLfedHelpCommandAndUsageLine(t *testing.T) {
+	t.Setenv("LFED_REEXEC", "/usr/local/bin/lfed")
+	root := tree()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"help", "targets", "list"}); code != 0 || !strings.Contains(out.String(), "lfed demo targets list") {
+		t.Fatalf("help targets list: exit %d stdout %q", code, out.String())
+	}
+
+	root = tree()
+	var errOut bytes.Buffer
+	root.SetErr(&errOut)
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"help", "nosuch"}); code != 2 || !strings.Contains(errOut.String(), `unknown help topic "nosuch"`) {
+		t.Fatalf("help nosuch: exit %d stderr %q", code, errOut.String())
+	}
+
+	say := &cobra.Command{Use: "lfed-say [text...]", Args: cobra.ArbitraryArgs, RunE: func(*cobra.Command, []string) error { return nil }}
+	out.Reset()
+	say.SetOut(&out)
+	if code := run(context.Background(), say, Manifest{Name: "say"}, []string{"--help"}); code != 0 || !strings.Contains(out.String(), "lfed say [text...] [flags]") {
+		t.Fatalf("usage line lost the arguments: exit %d\n%s", code, out.String())
+	}
+}
+
+// A command that calls os.Exit itself prints an error in the same form.
+func TestFailPrintsAsServeDoes(t *testing.T) {
+	t.Setenv("LFED_REEXEC", "/usr/local/bin/lfed")
+	var code int
+	root := tree()
+	var errOut bytes.Buffer
+	root.SetErr(&errOut)
+	root.AddCommand(&cobra.Command{Use: "destroy", Run: func(cmd *cobra.Command, _ []string) {
+		code = Fail(cmd, clierr.New(clierr.Usage, "confirmation required; pass --yes"))
+	}})
+	if exit := run(context.Background(), root, Manifest{Name: "demo"}, []string{"destroy"}); exit != 0 || code != 2 || errOut.String() != "lfed demo: confirmation required; pass --yes\n" {
+		t.Fatalf("exit %d, Fail = %d, stderr %q", exit, code, errOut.String())
 	}
 }
 
@@ -179,9 +381,10 @@ func probeTree(seen *output.Printer) *cobra.Command {
 
 func TestRunPrintsPrefixedErrorAndExits1(t *testing.T) {
 	root := tree()
+	root.AddCommand(&cobra.Command{Use: "boom", RunE: func(*cobra.Command, []string) error { return context.DeadlineExceeded }})
 	var errOut bytes.Buffer
 	root.SetErr(&errOut)
-	code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"nosuch"})
+	code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"boom"})
 	if code != 1 || !strings.HasPrefix(errOut.String(), "lfed-demo: ") {
 		t.Fatalf("exit %d stderr %q", code, errOut.String())
 	}
@@ -206,7 +409,7 @@ func TestUnderLfedUsageAndErrorsReadLfedName(t *testing.T) {
 	root = tree()
 	root.SetErr(&errOut)
 	errOut.Reset()
-	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"nosuch"}); code != 1 || !strings.HasPrefix(errOut.String(), "lfed demo: ") {
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"nosuch"}); code != 2 || !strings.HasPrefix(errOut.String(), "lfed demo: ") {
 		t.Fatalf("exit %d stderr %q", code, errOut.String())
 	}
 

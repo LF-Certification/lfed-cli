@@ -58,20 +58,27 @@ type Options struct {
 }
 
 type store struct {
+	stateDir    string
 	keyringUser string
 	filePath    string
 	lockPath    string
 }
 
+// New resolves the store paths without touching the state directory.
 func New(opts Options) (Store, error) {
 	if opts.Context == "" {
 		return nil, errors.New("credstore: context is required")
 	}
-	stateDir, err := resolveStateDir(opts.StateDir)
-	if err != nil {
-		return nil, fmt.Errorf("credstore: resolve state dir: %w", err)
+	stateDir := opts.StateDir
+	if stateDir == "" {
+		var err error
+		stateDir, err = Dir()
+		if err != nil {
+			return nil, fmt.Errorf("credstore: resolve state dir: %w", err)
+		}
 	}
 	return &store{
+		stateDir:    stateDir,
 		keyringUser: "credentials/" + opts.Context,
 		filePath:    filepath.Join(stateDir, "credentials-"+opts.Context+".json"),
 		lockPath:    filepath.Join(stateDir, "lock-"+opts.Context),
@@ -93,18 +100,11 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".local", "state", "lfed"), nil
 }
 
-func resolveStateDir(override string) (string, error) {
-	dir := override
-	if dir == "" {
-		var err error
-		if dir, err = Dir(); err != nil {
-			return "", err
-		}
+func (s *store) prepareStateDir() error {
+	if err := MkdirPrivate(s.stateDir); err != nil {
+		return fmt.Errorf("credstore: create state directory %q: %w", s.stateDir, err)
 	}
-	if err := MkdirPrivate(dir); err != nil {
-		return "", fmt.Errorf("create state directory %q: %w", dir, err)
-	}
-	return dir, nil
+	return nil
 }
 
 func MkdirPrivate(dir string) error {
@@ -149,6 +149,9 @@ func WriteOwnerOnlyFile(path string, data []byte) (err error) {
 }
 
 func (s *store) SaveCredentials(creds Credentials, insecure bool) error {
+	if err := s.prepareStateDir(); err != nil {
+		return err
+	}
 	if insecure {
 		if err := s.saveFile(creds); err != nil {
 			return err
@@ -190,11 +193,17 @@ func ProbeKeyring() error {
 }
 
 func (s *store) DeleteCredentials() error {
+	if err := s.prepareStateDir(); err != nil {
+		return err
+	}
 	s.deleteKeyring()
 	return s.deleteFile()
 }
 
 func (s *store) Lock(ctx context.Context) (func(), error) {
+	if err := s.prepareStateDir(); err != nil {
+		return nil, err
+	}
 	waitCtx, cancel := context.WithTimeout(ctx, LockTimeout)
 	defer cancel()
 	lock := flock.New(s.lockPath)

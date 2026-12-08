@@ -2,9 +2,6 @@ package root
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -15,14 +12,14 @@ import (
 	updatecmd "go.ed.linuxfoundation.org/lfed/internal/cmd/update"
 	"go.ed.linuxfoundation.org/lfed/internal/cmd/version"
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
+	"go.ed.linuxfoundation.org/lfed/internal/contexts"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
-	"go.ed.linuxfoundation.org/lfed/sdk/output"
+	"go.ed.linuxfoundation.org/lfed/sdk/jq"
+	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
 func Run(ctx context.Context, f *cmdutil.Factory, args []string) error {
-	cmd := NewCmd(f)
-	cmd.SetArgs(args)
-	return cmd.ExecuteContext(ctx)
+	return usage.Execute(ctx, NewCmd(f), args)
 }
 
 func NewCmd(f *cmdutil.Factory) *cobra.Command {
@@ -35,6 +32,11 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 			The core commands manage contexts, credentials and plugins. Plugins
 			add the platform commands. Run "lfed help plugins" for the plugin
 			model.
+
+			A command prints its result on stdout and everything else on
+			stderr. --json prints the result as JSON, and an error as JSON on
+			stderr. "lfed help --json" prints the command tree and the exit
+			codes for a program.
 		`),
 		Example: cmdutil.Examples(`
 			# Select the deployment context
@@ -48,26 +50,43 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 
 			# Run a plugin command
 			$ lfed monkeysay "hello"
+
+			# Read a result in a script
+			$ lfed plugin list --json
 		`),
-		SilenceUsage:               true,
-		SilenceErrors:              true,
-		TraverseChildren:           true,
-		SuggestionsMinimumDistance: 2,
-		Version:                    f.Version,
+		SilenceUsage:     true,
+		SilenceErrors:    true,
+		TraverseChildren: true,
+		Version:          f.Version,
 	}
 	cmd.SetIn(f.IOStreams.In)
 	cmd.SetOut(f.IOStreams.Out)
 	cmd.SetErr(f.IOStreams.ErrOut)
-	cmd.SetVersionTemplate("lfed {{.Version}}\n")
-	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
-		return &cmdutil.UsageError{Err: err, Cmd: c}
-	})
-	cmd.PersistentPreRun = func(c *cobra.Command, _ []string) { notifyUpdate(c, f) }
+	cmd.SetVersionTemplate(version.Text(f.Version) + "\n")
+	cmd.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
+		// A mistake in --jq MUST fail before the command changes anything.
+		if f.JQ != "" {
+			if err := jq.Validate(f.JQ); err != nil {
+				return usage.Error(c, err)
+			}
+		}
+		if f.NoColor {
+			f.IOStreams.SetColorEnabled(false)
+		}
+		notifyUpdate(c, f)
+		return nil
+	}
 
 	pf := cmd.PersistentFlags()
 	pf.StringVarP(&f.ContextFlag, "context", "c", "", "Deployment context: dev, staging or prod. Overrides LFED_CONTEXT and the config file.")
-	pf.StringVarP(&f.OutputFlag, "output", "o", "", "Output format: "+output.Modes+` (default "table")`)
-	pf.StringVar(&f.JQ, "jq", "", "Filter the JSON output with a jq expression. Implies -o json.")
+	pf.BoolVar(&f.JSON, "json", false, "Print the result as JSON on stdout, and an error as JSON on stderr.")
+	pf.StringVar(&f.JQ, "jq", "", "Filter the JSON result with a jq expression. Implies --json.")
+	pf.BoolVarP(&f.Quiet, "quiet", "q", false, "Print errors only on stderr.")
+	pf.BoolVarP(&f.Debug, "verbose", "v", f.Debug, "Print debug detail on stderr. Overrides --quiet.")
+	pf.BoolVar(&f.NoColor, "no-color", false, "Disable colour.")
+	_ = cmd.RegisterFlagCompletionFunc("context", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		return contexts.Names(), cobra.ShellCompDirectiveNoFileComp
+	})
 
 	cmd.AddGroup(&cobra.Group{ID: "core", Title: "Available Commands:"})
 	cmd.SetHelpCommandGroupID("core")
@@ -84,7 +103,6 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		cmd.AddCommand(c)
 	}
 	cmd.AddCommand(helpTopics()...)
-	usageErrors(cmd)
 
 	plugins, err := pluginmgr.List()
 	if err != nil {
@@ -96,19 +114,10 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 	for _, p := range plugins {
 		cmd.AddCommand(pluginStub(f, p))
 	}
-	return cmd
-}
 
-func unknownCommand(cmd *cobra.Command, name string) error {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "unknown command %q for %q", name, cmd.CommandPath())
-	if suggestions := cmd.SuggestionsFor(name); len(suggestions) > 0 {
-		sb.WriteString("\n\nDid you mean this?\n")
-		for _, s := range suggestions {
-			fmt.Fprintf(&sb, "\t%s\n", s)
-		}
-	}
-	return errors.New(sb.String())
+	installHelp(cmd, f)
+	usage.Apply(cmd)
+	return cmd
 }
 
 func pluginStub(f *cmdutil.Factory, p pluginmgr.Installed) *cobra.Command {
@@ -117,6 +126,7 @@ func pluginStub(f *cmdutil.Factory, p pluginmgr.Installed) *cobra.Command {
 		Use:                name,
 		Short:              p.Manifest.Summary,
 		GroupID:            "plugin",
+		Annotations:        map[string]string{usage.KindAnnotation: "plugin"},
 		DisableFlagParsing: true,
 		SilenceUsage:       true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -129,31 +139,5 @@ func pluginStub(f *cmdutil.Factory, p pluginmgr.Installed) *cobra.Command {
 			}
 			return words, directive
 		},
-	}
-}
-
-// Traverse does not reject unknown subcommands; a runnable group command must do it.
-func groupRun(cmd *cobra.Command, args []string) error {
-	if len(args) == 0 {
-		return cmd.Help()
-	}
-	return &cmdutil.UsageError{Cmd: cmd, Err: unknownCommand(cmd, args[0])}
-}
-
-func usageErrors(cmd *cobra.Command) {
-	if !cmd.Runnable() && cmd.HasSubCommands() {
-		cmd.RunE = groupRun
-		cmd.SuggestionsMinimumDistance = 2
-	}
-	if validate := cmd.Args; validate != nil {
-		cmd.Args = func(c *cobra.Command, args []string) error {
-			if err := validate(c, args); err != nil {
-				return &cmdutil.UsageError{Err: err, Cmd: c}
-			}
-			return nil
-		}
-	}
-	for _, c := range cmd.Commands() {
-		usageErrors(c)
 	}
 }

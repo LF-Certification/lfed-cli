@@ -2,7 +2,6 @@ package cmdutil
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 
@@ -19,10 +18,18 @@ type Factory struct {
 	Version string
 
 	ContextFlag string
-	OutputFlag  string
-	JQ          string
 
+	// JSON and JQ are the --json and --jq flags. JQ implies JSON.
+	JSON bool
+	JQ   string
+
+	// Quiet is the --quiet flag. Debug is the --verbose flag or LFED_DEBUG.
+	// Debug overrides Quiet.
+	Quiet bool
 	Debug bool
+
+	// NoColor is the --no-color flag.
+	NoColor bool
 
 	Config func() (*config.Config, error)
 
@@ -54,20 +61,56 @@ func New(version string) *Factory {
 	return f
 }
 
-func (f *Factory) Printer() (output.Printer, error) {
-	mode, err := output.ParseMode(f.OutputFlag)
-	if err != nil {
-		return output.Printer{}, &UsageError{Err: err}
-	}
-	p := output.Printer{Out: f.IOStreams.Out, Mode: mode}
-	if f.JQ != "" {
-		if mode == output.YAML {
-			return output.Printer{}, &UsageError{Err: errors.New("--jq cannot be combined with -o yaml")}
-		}
+// WantsJSON reports whether the result and an error take the JSON form.
+func (f *Factory) WantsJSON() bool { return f.JSON || f.JQ != "" }
+
+func (f *Factory) Printer() output.Printer {
+	p := output.Printer{Out: f.IOStreams.Out, Mode: output.Table, TTY: f.IOStreams.IsStdoutTTY()}
+	if f.WantsJSON() {
 		p.Mode = output.JSON
 		p.JQ = f.JQ
 	}
-	return p, nil
+	return p
+}
+
+// silent reports whether lfed prints errors only on stderr.
+func (f *Factory) silent() bool { return f.Quiet && !f.Debug }
+
+// Notef prints one line for a person on stderr: a receipt, or a hint for
+// an empty result. --quiet suppresses it. --json suppresses it too: the
+// JSON result on stdout is the answer for a program.
+func (f *Factory) Notef(format string, args ...any) {
+	if f.silent() || f.WantsJSON() {
+		return
+	}
+	fmt.Fprintf(f.IOStreams.ErrOut, format+"\n", args...)
+}
+
+// Warnf prints a warning on stderr. --quiet suppresses it.
+func (f *Factory) Warnf(format string, args ...any) {
+	if f.silent() {
+		return
+	}
+	fmt.Fprintf(f.IOStreams.ErrOut, "warning: "+format+"\n", args...)
+}
+
+// Done reports the outcome of a command that changes state. With --json it
+// prints result on stdout. Otherwise it prints the receipt line on stderr,
+// so stdout carries a result only.
+func (f *Factory) Done(result any, receipt string, args ...any) error {
+	if f.WantsJSON() {
+		return f.Printer().PrintValue(result)
+	}
+	f.Notef(receipt, args...)
+	return nil
+}
+
+// StartProgress shows a spinner on stderr. --quiet suppresses it.
+func (f *Factory) StartProgress(label string) (stop func()) {
+	if f.silent() {
+		return func() {}
+	}
+	return f.IOStreams.StartProgress(label)
 }
 
 func (f *Factory) Debugf(format string, args ...any) {

@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"errors"
-	"fmt"
 	"sort"
 
 	"github.com/spf13/cobra"
@@ -10,7 +9,9 @@ import (
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/config"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
+	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
 func newCatalogCmd(f *cmdutil.Factory) *cobra.Command {
@@ -27,8 +28,6 @@ func newCatalogCmd(f *cmdutil.Factory) *cobra.Command {
 
 			Run "lfed help plugins" for the trust model.
 		`),
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newCatalogAddCmd(f), newCatalogListCmd(f), newCatalogRemoveCmd(f))
 	return cmd
@@ -60,46 +59,54 @@ func newCatalogAddCmd(f *cmdutil.Factory) *cobra.Command {
 			# Add a local plugin catalog file for a team
 			$ lfed plugin catalog add team ~/src/team/catalog.json
 		`),
-		Args: cobra.ExactArgs(2),
+		Args: usage.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			alias, ref := args[0], args[1]
 			if err := pluginmgr.ValidCatalogAlias(alias); err != nil {
-				return &cmdutil.UsageError{Err: err}
+				return usage.Error(cmd, err)
 			}
 			if err := pluginmgr.CheckCatalogRef(ref); err != nil {
-				return &cmdutil.UsageError{Err: err}
+				return usage.Error(cmd, err)
 			}
 			if (signer.Issuer == "") != (signer.Identity == "") {
-				return &cmdutil.UsageError{Err: errors.New("set --signer-issuer and --signer-identity together")}
+				return usage.Error(cmd, errors.New("set --signer-issuer and --signer-identity together"))
 			}
 			if signer.IsZero() && !pluginmgr.CatalogIsFile(ref) && alias != pluginmgr.DefaultCatalogAlias {
-				return &cmdutil.UsageError{Err: fmt.Errorf("plugin catalog %s needs --signer-issuer and --signer-identity", ref)}
+				return usage.Errorf(cmd, "plugin catalog %s needs --signer-issuer and --signer-identity", ref)
 			}
 			cfg, err := f.Config()
 			if err != nil {
 				return err
 			}
-			if _, ok := cfg.Catalogs[alias]; ok {
-				return fmt.Errorf("plugin catalog %q exists; run \"lfed plugin catalog remove %s\" first", alias, alias)
+			want := config.Catalog{Ref: ref, Signer: signer}
+			if have, ok := cfg.Catalogs[alias]; ok {
+				if have == want {
+					return f.Done(catalogResult{Alias: alias, Ref: ref, Outcome: outcomeUnchanged},
+						"plugin catalog %s is %s already (unchanged)", alias, ref)
+				}
+				return clierr.Errorf(clierr.Conflict, "plugin catalog %q exists with the ref %s or another signer; remove it first", alias, have.Ref).
+					WithRun("lfed plugin catalog remove " + alias)
 			}
 			if cfg.Catalogs == nil {
 				cfg.Catalogs = map[string]config.Catalog{}
 			}
-			cfg.Catalogs[alias] = config.Catalog{Ref: ref, Signer: signer}
+			cfg.Catalogs[alias] = want
 			if err := cfg.Save(); err != nil {
 				return err
 			}
-			if f.IOStreams.IsStdoutTTY() {
-				cs := f.IOStreams.ColorScheme()
-				fmt.Fprintf(f.IOStreams.Out, "%s Added catalog %s (%s)\n", cs.SuccessIcon(), alias, ref)
-			}
-			return nil
+			return f.Done(catalogResult{Alias: alias, Ref: ref, Outcome: outcomeAdded}, "added plugin catalog %s (%s)", alias, ref)
 		},
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&signer.Issuer, "signer-issuer", "", "OIDC issuer URL of the certificate that signed the catalog. Set it with --signer-identity.")
 	fl.StringVar(&signer.Identity, "signer-identity", "", "Exact certificate identity (SAN) that signed the catalog. Set it with --signer-issuer.")
 	return cmd
+}
+
+type catalogResult struct {
+	Alias   string `json:"alias"`
+	Ref     string `json:"ref,omitempty"`
+	Outcome string `json:"outcome"`
 }
 
 type catalogRow struct {
@@ -123,12 +130,9 @@ func newCatalogListCmd(f *cmdutil.Factory) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List plugin catalogs",
-		Args:  cobra.NoArgs,
+		Args:  usage.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			p, err := f.Printer()
-			if err != nil {
-				return err
-			}
+			p := f.Printer()
 			cfg, err := f.Config()
 			if err != nil {
 				return err
@@ -172,9 +176,10 @@ func newCatalogRemoveCmd(f *cmdutil.Factory) *cobra.Command {
 			Remove the plugin catalog <alias> from config.yaml. Plugins installed
 			from it stay installed; "lfed plugin upgrade" reports them until
 			the catalog is added again or the plugin is removed. Removing
-			"default" restores the built-in catalog.
+			"default" restores the built-in catalog. The command succeeds when
+			config.yaml has no catalog <alias>: it reports "unchanged".
 		`),
-		Args: cobra.ExactArgs(1),
+		Args: usage.ExactArgs(1),
 		ValidArgsFunction: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 			cfg, err := f.Config()
 			if err != nil {
@@ -194,7 +199,7 @@ func newCatalogRemoveCmd(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 			if _, ok := cfg.Catalogs[alias]; !ok {
-				return fmt.Errorf("no plugin catalog %q in config.yaml", alias)
+				return f.Done(catalogResult{Alias: alias, Outcome: outcomeUnchanged}, "no plugin catalog %s in config.yaml (unchanged)", alias)
 			}
 			delete(cfg.Catalogs, alias)
 			if len(cfg.Catalogs) == 0 {
@@ -203,11 +208,7 @@ func newCatalogRemoveCmd(f *cmdutil.Factory) *cobra.Command {
 			if err := cfg.Save(); err != nil {
 				return err
 			}
-			if f.IOStreams.IsStdoutTTY() {
-				cs := f.IOStreams.ColorScheme()
-				fmt.Fprintf(f.IOStreams.Out, "%s Removed catalog %s\n", cs.SuccessIcon(), alias)
-			}
-			return nil
+			return f.Done(catalogResult{Alias: alias, Outcome: outcomeRemoved}, "removed plugin catalog %s", alias)
 		},
 	}
 }

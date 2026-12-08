@@ -26,6 +26,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/errcode"
 	"oras.land/oras-go/v2/registry/remote/retry"
 
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	sdkplugin "go.ed.linuxfoundation.org/lfed/sdk/plugin"
 )
 
@@ -49,6 +50,8 @@ const (
 
 var maxLayerBytes int64 = 512 << 20
 
+// NoReleaseError reports a repository with no release for this lfed. It
+// exits 4.
 type NoReleaseError struct {
 	Ref     string
 	Running string
@@ -62,6 +65,8 @@ func (e *NoReleaseError) Error() string {
 	}
 	return fmt.Sprintf("no release of %s supports lfed %s; newest is %s (requires %s)", e.Ref, e.Running, e.Newest, e.Requires)
 }
+
+func (e *NoReleaseError) ErrorCode() clierr.Code { return clierr.NotFound }
 
 // registryClient is the HTTP client of one repository. It records the
 // credential that it sent. ociError names that credential.
@@ -375,14 +380,14 @@ func ociError(repo *remote.Repository, ref string, err error) error {
 			denied.Status = resp.StatusCode
 			return denied
 		case http.StatusNotFound:
-			return fmt.Errorf("%s not found", ref)
+			return clierr.Errorf(clierr.NotFound, "%s not found", ref)
 		}
 	}
 	return fmt.Errorf("%s: %w", ref, err)
 }
 
 // DeniedError reports a registry that answered 401 or 403. Sent is the
-// source of the credential that lfed sent.
+// source of the credential that lfed sent. It exits 3.
 type DeniedError struct {
 	Host, Ref string
 	Status    int
@@ -403,6 +408,8 @@ func (e *DeniedError) Error() string {
 	}
 	return fmt.Sprintf("%s denied access to %s with %s; %s", e.Host, e.Ref, e.Sent, e.Fix())
 }
+
+func (e *DeniedError) ErrorCode() clierr.Code { return clierr.AuthRequired }
 
 // Fix states the action that replaces the rejected credential. The action
 // depends on the source: lfed sends the first credential in

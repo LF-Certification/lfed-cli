@@ -65,4 +65,4 @@ catalog-verify: catalog
 		echo "==> $(LFED) plugin install $$name"; \
 		"$(LFED)" plugin install "$$name" --catalog "$(CATALOG)" || exit 1; \
 	done; \
-	"$(LFED)" plugin list -o json
+	"$(LFED)" plugin list --json

@@ -5,9 +5,17 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"sync/atomic"
 
 	"golang.org/x/term"
 )
+
+var noColor atomic.Bool
+
+// SetNoColor disables colour for every IOStreams of the process when off
+// is true. plugin.Serve calls it for the --no-color flag. It overrides
+// SetColorEnabled: the user asked for no colour.
+func SetNoColor(off bool) { noColor.Store(off) }
 
 type IOStreams struct {
 	In     io.Reader
@@ -17,29 +25,32 @@ type IOStreams struct {
 	stdinTTY  bool
 	stdoutTTY bool
 	stderrTTY bool
-	colorOut  bool
-	colorErr  bool
+
+	// color is nil until SetColorEnabled sets it. While it is nil, the
+	// environment and the terminal state of each stream decide.
+	color *bool
 }
 
 func System() *IOStreams {
-	s := &IOStreams{
+	return &IOStreams{
 		In:        os.Stdin,
 		Out:       os.Stdout,
 		ErrOut:    os.Stderr,
-		stdinTTY:  isTerminal(os.Stdin),
-		stdoutTTY: isTerminal(os.Stdout),
-		stderrTTY: isTerminal(os.Stderr),
+		stdinTTY:  IsTerminal(os.Stdin),
+		stdoutTTY: IsTerminal(os.Stdout),
+		stderrTTY: IsTerminal(os.Stderr),
 	}
-	s.colorOut = envColorEnabled(s.stdoutTTY)
-	s.colorErr = envColorEnabled(s.stderrTTY)
-	return s
 }
 
+// Test returns streams over buffers. They are not terminals and take no
+// colour, whatever the environment says.
 func Test() (*IOStreams, *bytes.Buffer, *bytes.Buffer, *bytes.Buffer) {
 	in := &bytes.Buffer{}
 	out := &bytes.Buffer{}
 	errOut := &bytes.Buffer{}
-	return &IOStreams{In: in, Out: out, ErrOut: errOut}, in, out, errOut
+	s := &IOStreams{In: in, Out: out, ErrOut: errOut}
+	s.SetColorEnabled(false)
+	return s, in, out, errOut
 }
 
 func (s *IOStreams) IsStdinTTY() bool  { return s.stdinTTY }
@@ -50,30 +61,44 @@ func (s *IOStreams) SetStdinTTY(v bool)  { s.stdinTTY = v }
 func (s *IOStreams) SetStdoutTTY(v bool) { s.stdoutTTY = v }
 func (s *IOStreams) SetStderrTTY(v bool) { s.stderrTTY = v }
 
-// ColorEnabled reports whether text for Out takes colour.
-func (s *IOStreams) ColorEnabled() bool { return s.colorOut }
+// ColorEnabled reports whether text for Out takes colour. It reads the
+// environment at each call, so NO_COLOR set after System() applies.
+func (s *IOStreams) ColorEnabled() bool { return s.colorFor(s.stdoutTTY) }
 
 // ErrColorEnabled reports whether text for ErrOut takes colour.
-func (s *IOStreams) ErrColorEnabled() bool { return s.colorErr }
+func (s *IOStreams) ErrColorEnabled() bool { return s.colorFor(s.stderrTTY) }
 
-// SetColorEnabled sets colour for Out and ErrOut.
-func (s *IOStreams) SetColorEnabled(v bool) { s.colorOut, s.colorErr = v, v }
+func (s *IOStreams) colorFor(tty bool) bool {
+	if noColor.Load() {
+		return false
+	}
+	if s.color != nil {
+		return *s.color
+	}
+	return envColorEnabled(tty)
+}
+
+// SetColorEnabled sets colour for Out and ErrOut. It overrides the
+// environment and the terminal state.
+func (s *IOStreams) SetColorEnabled(v bool) { s.color = &v }
 
 // ColorScheme colours text for Out. Use ErrColorScheme for text that goes
 // to ErrOut: each stream can be a terminal while the other is not.
 func (s *IOStreams) ColorScheme() *ColorScheme {
-	return &ColorScheme{enabled: s.colorOut}
+	return &ColorScheme{enabled: s.ColorEnabled()}
 }
 
 // ErrColorScheme colours text for ErrOut.
 func (s *IOStreams) ErrColorScheme() *ColorScheme {
-	return &ColorScheme{enabled: s.colorErr}
+	return &ColorScheme{enabled: s.ErrColorEnabled()}
 }
 
-// isTerminal asks the terminal driver. A file mode check is not enough:
-// /dev/null is a character device and is not a terminal.
-func isTerminal(f *os.File) bool {
-	return term.IsTerminal(int(f.Fd())) // #nosec G115 -- a file descriptor fits in int
+// IsTerminal reports whether w is a terminal. It asks the terminal driver.
+// A file mode check is not enough: /dev/null is a character device and is
+// not a terminal.
+func IsTerminal(w any) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd())) // #nosec G115 -- a file descriptor fits in int
 }
 
 func envColorEnabled(tty bool) bool {
