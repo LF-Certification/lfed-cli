@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0] - 2026-12-08
+
+### Features
+
+- *(doctor)* Add the lfed doctor command
+
+### Bug fixes
+
+- *(pluginmgr)* Name the credential a denied registry rejected
+
+### Miscellaneous
+
+- *(release)* Title releases "lfed CLI vX.Y.Z"
+
 ## [0.3.0] - 2026-12-08
 
 ### Features
