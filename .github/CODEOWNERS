@@ -1,13 +1,17 @@
 # Infrastructure, pipeline, and trust files need platform-engineering review.
 # The release workflow signs binaries; install.sh and the catalog signer
 # constants in internal/pluginmgr are what users trust. catalog/schema and
-# the build script decide what a catalog entry can claim.
+# the build script decide what a catalog entry can claim. internal/sigverify
+# checks every Sigstore signature. internal/selfupdate pins the release
+# signer and replaces the lfed binary.
 /.github/                       @LF-Certification/platform-engineering
 /.goreleaser.yaml               @LF-Certification/platform-engineering
 /install.sh                     @LF-Certification/platform-engineering
 /scripts/                       @LF-Certification/platform-engineering
 /internal/pluginmgr/verify.go   @LF-Certification/platform-engineering
 /internal/pluginmgr/catalog.go  @LF-Certification/platform-engineering
+/internal/sigverify/            @LF-Certification/platform-engineering
+/internal/selfupdate/           @LF-Certification/platform-engineering
 /catalog/schema/                @LF-Certification/platform-engineering
 /catalog/build-catalog.sh       @LF-Certification/platform-engineering
 /devbox.json                    @LF-Certification/platform-engineering
