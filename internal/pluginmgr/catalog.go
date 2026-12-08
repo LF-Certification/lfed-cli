@@ -20,6 +20,7 @@ import (
 
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/config"
+	"go.ed.linuxfoundation.org/lfed/internal/sigverify"
 )
 
 // The catalog is the list of plugins that a bare <name> can resolve to.
@@ -39,7 +40,7 @@ const (
 
 	CatalogSchemaVersion = 1
 
-	DefaultCatalogIssuer = githubIssuer
+	DefaultCatalogIssuer = sigverify.GitHubIssuer
 
 	DefaultCatalogIdentity = "https://github.com/LF-Certification/lfed-cli/.github/workflows/catalog-publish.yml@refs/heads/main"
 
@@ -343,8 +344,7 @@ func fetchCatalog(ctx context.Context, ref string, s Signer, allowUnsigned bool)
 	}
 	pinned := repoRef(repo, desc.Digest.String())
 	if !allowUnsigned {
-		sig := signer{Issuer: s.Issuer, SANRegex: "^" + regexp.QuoteMeta(s.Identity) + "$"}
-		if _, err := verifySignature(ctx, repo, pinned, desc, sig); err != nil {
+		if _, err := verifySignature(ctx, repo, pinned, desc, sigverify.Exact(s.Issuer, s.Identity)); err != nil {
 			return nil, fmt.Errorf("plugin catalog: %w", err)
 		}
 	}
