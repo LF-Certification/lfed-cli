@@ -36,7 +36,8 @@ func TestUpdateNotice(t *testing.T) {
 		{"json", []string{"version", "--json"}, true, "", false},
 		{"jq filter", []string{"version", "--jq", ".version"}, true, "", false},
 		{"quiet", []string{"version", "--quiet"}, true, "", false},
-		{"disabled", []string{"version"}, true, "LFED_NO_UPDATE_NOTIFIER", false},
+		{"notifier disabled", []string{"version"}, true, "LFED_NO_UPDATE_NOTIFIER", false},
+		{"self-update disabled", []string{"version"}, true, selfupdate.NoSelfUpdateEnv, false},
 		{"CI", []string{"version"}, true, "CI", false},
 		{"update command", []string{"update", "--dry-run"}, true, "", false},
 		// Help MUST work without network access.
@@ -52,6 +53,7 @@ func TestUpdateNotice(t *testing.T) {
 			t.Setenv("HOME", cache)
 			t.Setenv("LFED_PLUGIN_DIR", t.TempDir())
 			t.Setenv("LFED_NO_UPDATE_NOTIFIER", "")
+			t.Setenv(selfupdate.NoSelfUpdateEnv, "")
 			t.Setenv("CI", "")
 			if tc.disable != "" {
 				t.Setenv(tc.disable, "1")
@@ -84,6 +86,7 @@ func TestTerminalAuthStatusLeavesNoFiles(t *testing.T) {
 	t.Setenv("LFED_STATE_DIR", filepath.Join(home, "state"))
 	t.Setenv("LFED_PLUGIN_DIR", filepath.Join(home, "plugins"))
 	t.Setenv("LFED_NO_UPDATE_NOTIFIER", "")
+	t.Setenv(selfupdate.NoSelfUpdateEnv, "")
 	t.Setenv("CI", "")
 	keyring.MockInit()
 

@@ -262,7 +262,7 @@ func writable(dir string) (exists bool, err error) {
 func (d *doctor) environment() {
 	for _, name := range []string{
 		"LFED_CONTEXT", "LFED_CONFIG_DIR", "LFED_STATE_DIR", "LFED_PLUGIN_DIR", "LFED_CATALOG",
-		"LFED_DEBUG", "LFED_NO_UPDATE_NOTIFIER", "DOCKER_CONFIG", "GITHUB_TOKEN", "GH_TOKEN",
+		"LFED_DEBUG", "LFED_NO_UPDATE_NOTIFIER", "LFED_NO_SELF_UPDATE", "DOCKER_CONFIG", "GITHUB_TOKEN", "GH_TOKEN",
 		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy",
 	} {
 		value := os.Getenv(name)

@@ -48,6 +48,7 @@ lfed auth login
 lfed plugin search monkey
 lfed plugin install monkeysay
 lfed plugin info monkeysay
+`LFED_NO_SELF_UPDATE=1` disables the check and `lfed update`.
 lfed monkeysay hello
 lfed help plugins
 ```
