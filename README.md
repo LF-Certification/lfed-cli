@@ -22,12 +22,23 @@ lfed update
 ```
 
 `lfed update` replaces the running binary with the newest release.
-`--version X.Y.Z` installs one release. `--dry-run` prints the plan.
+`lfed update X.Y.Z` installs one release. `--dry-run` prints the plan.
 `lfed` verifies the Sigstore signature of `checksums.txt`, then the archive checksum. It does not need `cosign`.
 `lfed` pins the identity of `release.yml` for this check. You MUST NOT rename that workflow file.
 
 In a terminal, `lfed` checks for a newer release at most once in 24 hours and prints a notice on stderr.
-The check waits at most 2 seconds. `LFED_NO_UPDATE_NOTIFIER=1` disables it.
+The check waits at most 2 seconds. `LFED_NO_UPDATE_NOTIFIER=1` or `CI` disables it.
+Help, shell completion and `lfed auth status` skip the check.
+
+## Uninstall
+
+```sh
+rm ~/.local/bin/lfed
+rm -rf ~/.config/lfed ~/.local/share/lfed ~/.local/state/lfed ~/.cache/lfed
+```
+
+`lfed auth logout` removes the credentials from the system keychain. Run it for each context before you remove the binary.
+`lfed doctor` prints the directories when a variable or `XDG_*` moves them.
 
 ## Usage
 
@@ -41,6 +52,27 @@ lfed monkeysay hello
 lfed help plugins
 ```
 
+## Use lfed from a script
+
+```sh
+lfed plugin list --json
+lfed plugin list --jq '.[].name'
+lfed plugin list | cut -f1
+lfed help --json
+```
+
+A command prints its result on stdout and everything else on stderr.
+`--json` prints the result as JSON. `--jq` filters it. A command that changes state prints its outcome as JSON.
+Without `--json`, a pipe gets one record on each line, tab-separated, with no header. An empty result prints no line.
+A command that changes state prints one line on stderr. `--quiet` removes it.
+
+`lfed help exit-codes` lists the exit codes. An error names the command that corrects it on a `run:` line.
+With `--json`, an error is one line of JSON on stderr: `{"error":{"code":"NOT_FOUND","message":"...","run":"..."}}`.
+`lfed help --json` prints the command tree, the flags and the exit codes.
+
+`lfed plugin search` exits nonzero if it cannot read any catalog.
+If it reads a catalog but finds no match, it exits zero and returns `[]` with `--json`.
+
 ## Diagnose
 
 ```sh
@@ -48,7 +80,7 @@ lfed doctor
 ```
 
 `lfed doctor` checks the binary, its directories, the login, each plugin registry credential, each plugin catalog and each installed plugin.
-A check with the status `warn` or `fail` that a command repairs prints a `fix:` line with the command.
+A check with the status `warn` or `fail` that a command repairs has a fix: a `fix:` line on a terminal, the fourth field in a pipe, the key `fix` with `--json`.
 The command exits 1 when a check has the status `fail`. `--offline` skips the checks that need network access.
 
 `lfed` sends one credential to a plugin registry: the first that it finds in the Docker config, `GITHUB_TOKEN`, `GH_TOKEN`, then `gh auth token`.
@@ -59,6 +91,18 @@ The command exits 1 when a check has the status `fail`. `--offline` skips the ch
 Plugins import the SDK module `go.ed.linuxfoundation.org/lfed/sdk`.
 Copy [lfed-cli-plugin-monkeysay](https://github.com/LF-Certification/lfed-cli-plugin-monkeysay) to start.
 `lfed help plugins`, `lfed help environment` and `lfed help exit-codes` state the contract.
+
+`plugin.Serve` gives every plugin the flags `--json`, `--jq`, `--quiet`, `--verbose` and `--no-color`, JSON help with `--help --json`, and the `lfed` error forms.
+A plugin returns a `clierr.Error` to select an exit code from the shared table. A plugin uses 10 or more for an exit code of its own.
+A plugin command that changes nothing on request MUST name the flag `--dry-run`. "Preview" is a platform term: a preview attempt provisions an environment.
+
+## Design
+
+`lfed` follows [cli.style](https://cli.style/). It departs from that guide in three places:
+
+1. The plugin commands use the package manager verbs `install`, `remove`, `upgrade`, `search` and `info`, not `create`, `delete` and `get`. Users know these verbs from other package managers.
+2. The flag that changes nothing is `--dry-run`, not `--preview`. "Preview" names a platform concept.
+3. `--certificate-identity-regexp` and `--certificate-oidc-issuer` keep the `cosign` names, although they are not one word.
 
 ## Catalog
 
