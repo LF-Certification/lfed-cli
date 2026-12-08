@@ -10,6 +10,7 @@ import (
 
 	authcmd "go.ed.linuxfoundation.org/lfed/internal/cmd/auth"
 	contextcmd "go.ed.linuxfoundation.org/lfed/internal/cmd/context"
+	doctorcmd "go.ed.linuxfoundation.org/lfed/internal/cmd/doctor"
 	plugincmd "go.ed.linuxfoundation.org/lfed/internal/cmd/plugin"
 	updatecmd "go.ed.linuxfoundation.org/lfed/internal/cmd/update"
 	"go.ed.linuxfoundation.org/lfed/internal/cmd/version"
@@ -77,6 +78,7 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		authcmd.NewCmd(f),
 		plugincmd.NewCmd(f),
 		updatecmd.NewCmd(f),
+		doctorcmd.NewCmd(f),
 	} {
 		c.GroupID = "core"
 		cmd.AddCommand(c)

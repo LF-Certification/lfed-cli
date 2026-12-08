@@ -51,6 +51,15 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".config", "lfed"), nil
 }
 
+// Path returns the location of config.yaml.
+func Path() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, fileName), nil
+}
+
 func Load() (*Config, error) {
 	dir, err := Dir()
 	if err != nil {

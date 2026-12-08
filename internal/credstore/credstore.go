@@ -78,20 +78,27 @@ func New(opts Options) (Store, error) {
 	}, nil
 }
 
+// Dir returns the state directory. It does not create the directory.
+func Dir() (string, error) {
+	if dir := os.Getenv("LFED_STATE_DIR"); dir != "" {
+		return dir, nil
+	}
+	if xdgState := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(xdgState) {
+		return filepath.Join(xdgState, "lfed"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("determine home directory: %w", err)
+	}
+	return filepath.Join(home, ".local", "state", "lfed"), nil
+}
+
 func resolveStateDir(override string) (string, error) {
 	dir := override
 	if dir == "" {
-		dir = os.Getenv("LFED_STATE_DIR")
-	}
-	if dir == "" {
-		if xdgState := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(xdgState) {
-			dir = filepath.Join(xdgState, "lfed")
-		} else {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return "", fmt.Errorf("determine home directory: %w", err)
-			}
-			dir = filepath.Join(home, ".local", "state", "lfed")
+		var err error
+		if dir, err = Dir(); err != nil {
+			return "", err
 		}
 	}
 	if err := MkdirPrivate(dir); err != nil {
@@ -171,6 +178,15 @@ func (s *store) LoadCredentials() (Credentials, Backend, error) {
 	}
 	creds, err := decode(raw)
 	return creds, File, err
+}
+
+// ProbeKeyring reports whether the system keyring answers. LoadCredentials
+// treats a keyring that does not answer as empty and reads the file.
+func ProbeKeyring() error {
+	if _, err := keyring.Get(serviceName, "probe"); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 func (s *store) DeleteCredentials() error {

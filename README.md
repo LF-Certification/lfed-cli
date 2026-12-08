@@ -41,6 +41,19 @@ lfed monkeysay hello
 lfed help plugins
 ```
 
+## Diagnose
+
+```sh
+lfed doctor
+```
+
+`lfed doctor` checks the binary, its directories, the login, each plugin registry credential, each plugin catalog and each installed plugin.
+A check with the status `warn` or `fail` that a command repairs prints a `fix:` line with the command.
+The command exits 1 when a check has the status `fail`. `--offline` skips the checks that need network access.
+
+`lfed` sends one credential to a plugin registry: the first that it finds in the Docker config, `GITHUB_TOKEN`, `GH_TOKEN`, then `gh auth token`.
+`lfed` does not try the next one when the registry rejects the first. `lfed doctor` names the credential that `lfed` sends.
+
 ## Write a plugin
 
 Plugins import the SDK module `go.ed.linuxfoundation.org/lfed/sdk`.
