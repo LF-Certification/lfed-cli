@@ -58,13 +58,17 @@ changelog() {
     shift 4
     local -a paths=("$@")
 
+    # Use --unreleased for the version and for the changelog. A full run drops
+    # a tag when the path filter excludes the tagged commit. The dropped
+    # release then merges into the next one.
     local next
     if [ -z "$(git tag -l "${tag_prefix}*")" ]; then
         next="${tag_prefix}${INITIAL_VERSION:-0.1.0}"
     else
-        next=$(git cliff --bumped-version "${paths[@]}" --tag-pattern "$tag_pattern")
+        next=$(git cliff --unreleased --bumped-version "${paths[@]}" --tag-pattern "$tag_pattern")
     fi
     [ -n "$next" ] || die "git-cliff did not propose a version"
+    [ -z "$(git tag -l "$next")" ] || die "no commits to release since $next"
 
     if [ "$dry_run" = true ]; then
         echo "Next version: $next"
@@ -75,7 +79,9 @@ changelog() {
 
     git diff-index --quiet HEAD -- || die "the working tree has uncommitted changes"
 
-    git cliff --tag "$next" "${paths[@]}" --tag-pattern "$tag_pattern" --output "$changelog"
+    local -a target=(--output "$changelog")
+    [ ! -f "$changelog" ] || target=(--prepend "$changelog")
+    git cliff --unreleased --tag "$next" "${paths[@]}" --tag-pattern "$tag_pattern" "${target[@]}"
     git add "$changelog"
     git commit -m "chore(release): release $next"
 
