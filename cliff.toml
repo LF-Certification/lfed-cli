@@ -28,6 +28,11 @@ footer = """
 trim = true
 render_always = true
 
+# lfed and the SDK are below 1.0.0. A breaking change bumps the minor
+# version: every plugin requires "lfed <1", so 1.0.0 would disable them.
+[bump]
+breaking_always_bump_major = false
+
 [git]
 conventional_commits = true
 filter_unconventional = true
