@@ -62,3 +62,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: devbox run -- make build catalog-verify
+
+      - name: Check the Nix flake
+        if: runner.os == 'Linux'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- flake.nix flake.lock nix CHANGELOG.md; then
+            echo "no change to the Nix files or CHANGELOG.md; skipping"
+            exit 0
+          fi
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix flake check --print-build-logs
