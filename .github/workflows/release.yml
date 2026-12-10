@@ -78,3 +78,8 @@ jobs:
             dist/checksums.txt
             dist/checksums.txt.sigstore.json
           fail_on_unmatched_files: true
+
+      - name: Point the nix-release branch at this release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/nix-release

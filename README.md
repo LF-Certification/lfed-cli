@@ -15,6 +15,25 @@ The script installs the newest release into `~/.local/bin`.
 With `cosign` on `PATH`, the script verifies the release signature.
 `LFED_REQUIRE_SIGNATURE=1` makes a missing `cosign` an error.
 
+### Nix
+
+```sh
+nix run github:LF-Certification/lfed-cli/nix-release
+```
+
+The `nix-release` branch points at the newest release.
+A `vX.Y.Z` tag also builds. A commit on `main` between releases MAY fail with a stale `nix/vendor-hash`.
+As a flake input:
+
+```nix
+inputs.lfed.url = "github:LF-Certification/lfed-cli/nix-release";
+inputs.lfed.inputs.nixpkgs.follows = "nixpkgs";
+```
+
+Use `inputs.lfed.packages.${system}.default` or `inputs.lfed.overlays.default`.
+`nix flake update lfed` moves to the newest release.
+The package sets `LFED_NO_SELF_UPDATE=1`: `lfed update` refuses, and the release notice is off. Nix updates `lfed`.
+
 ## Update
 
 ```sh
@@ -123,8 +142,9 @@ make install-local
 ## Release
 
 1. Run `scripts/create-release.sh cli` or `scripts/create-release.sh sdk`. Merge the changelog commit into `main`.
+   For `cli`, the commit also refreshes `nix/vendor-hash`. This needs `nix` on `PATH`.
 2. Run `scripts/create-release.sh tag cli|sdk` on the merged commit.
-3. Push the tag. A `vX.Y.Z` tag runs `release.yml`. An `sdk/vX.Y.Z` tag publishes the SDK through the Go proxy.
+3. Push the tag. A `vX.Y.Z` tag runs `release.yml`, which also moves the `nix-release` branch to the tag commit. An `sdk/vX.Y.Z` tag publishes the SDK through the Go proxy.
 
 ## License
 

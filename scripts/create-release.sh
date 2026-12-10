@@ -6,6 +6,8 @@ set -euo pipefail
 #   scripts/create-release.sh [--dry-run] cli|sdk
 #       Writes the changelog for the next version and commits it. The next
 #       version comes from the Conventional Commits since the last tag.
+#       For cli, the commit also refreshes nix/vendor-hash, so the Nix
+#       flake builds the release. This step needs `nix` on PATH.
 #       Push the commit, or open a pull request when main is protected.
 #
 #   scripts/create-release.sh tag cli|sdk
@@ -83,10 +85,35 @@ changelog() {
     [ ! -f "$changelog" ] || target=(--prepend "$changelog")
     git cliff --unreleased --tag "$next" "${paths[@]}" --tag-pattern "$tag_pattern" "${target[@]}"
     git add "$changelog"
+    if [ "$component" = cli ]; then
+        vendor_hash
+        git add nix/vendor-hash
+    fi
     git commit -m "chore(release): release $next"
 
     echo "Updated $changelog for $next."
     echo "Merge this commit into main, then run: $0 tag ${component}"
+}
+
+# Writes the Nix vendorHash for the current go.sum to nix/vendor-hash.
+# A build with a placeholder hash fails and prints the correct hash.
+vendor_hash() {
+    command -v nix >/dev/null 2>&1 || die "nix is required to refresh nix/vendor-hash"
+    local placeholder="sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    local before got
+    before=$(cat nix/vendor-hash)
+    echo "$placeholder" > nix/vendor-hash
+    got=$(nix build --no-link .#lfed.goModules 2>&1 | sed -n 's/^ *got: *\(sha256-[A-Za-z0-9+/=]*\)$/\1/p' | head -n 1) || true
+    if [ -z "$got" ]; then
+        echo "$before" > nix/vendor-hash
+        die "could not compute vendorHash; run: nix build .#lfed.goModules"
+    fi
+    echo "$got" > nix/vendor-hash
+    if [ "$got" = "$before" ]; then
+        echo "nix/vendor-hash is unchanged."
+    else
+        echo "Updated nix/vendor-hash."
+    fi
 }
 
 tag_head() {
