@@ -2,7 +2,7 @@ module go.ed.linuxfoundation.org/lfed/sdk
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/itchyny/gojq v0.12.20
