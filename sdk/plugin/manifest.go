@@ -14,6 +14,10 @@ type Manifest struct {
 
 	// Prerequisites lists the executables the plugin needs on PATH.
 	Prerequisites []Prerequisite `json:"prerequisites,omitempty"`
+
+	// IssuesURL is where users report a bug in the plugin. Serve prints it
+	// on the report: line of a crash report when it is set.
+	IssuesURL string `json:"issues_url,omitempty"`
 }
 
 // Prerequisite is an executable a plugin needs on PATH.
