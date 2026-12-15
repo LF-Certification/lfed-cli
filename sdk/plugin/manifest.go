@@ -11,4 +11,8 @@ type Manifest struct {
 	Summary string `json:"summary"`
 
 	RequiresLfed string `json:"requires_lfed"`
+
+	// IssuesURL is where users report a bug in the plugin. Serve prints it
+	// on the report: line of a crash report when it is set.
+	IssuesURL string `json:"issues_url,omitempty"`
 }

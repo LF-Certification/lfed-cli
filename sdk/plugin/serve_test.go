@@ -423,3 +423,99 @@ func TestUnderLfedUsageAndErrorsReadLfedName(t *testing.T) {
 		t.Fatalf("completion lost the subtree:\n%s", out.String())
 	}
 }
+
+func panicTree() *cobra.Command {
+	root := &cobra.Command{Use: "lfed-demo"}
+	root.AddCommand(&cobra.Command{Use: "boom", RunE: func(*cobra.Command, []string) error { panic("kaboom") }})
+	return root
+}
+
+func TestPanicPrintsCrashReportAndExits1(t *testing.T) {
+	cases := map[string]struct {
+		reexec, issues string
+		args           []string
+		debugEnv       string
+		want, notWant  []string
+	}{
+		"standalone": {
+			args: []string{"boom", "x"},
+			want: []string{
+				"lfed-demo: internal error: kaboom\n",
+				"This is a bug in lfed-demo, not a mistake in the command.\n",
+				"version: lfed-demo 0.1.0\n",
+				"command: lfed-demo boom x\n",
+				"Run the command again with --verbose for the stack trace.\n",
+			},
+			notWant: []string{"report:", "goroutine"},
+		},
+		"under lfed with issues url": {
+			reexec: "/usr/local/bin/lfed", issues: "https://tracker.example/new",
+			args: []string{"boom"},
+			want: []string{
+				"lfed demo: internal error: kaboom\n",
+				"command: lfed demo boom\n",
+				"report:  https://tracker.example/new\n",
+			},
+			notWant: []string{"demo demo", "goroutine"},
+		},
+		"verbose flag": {args: []string{"--verbose", "boom"}, want: []string{"goroutine"}, notWant: []string{"--verbose for the stack"}},
+		"LFED_DEBUG":   {args: []string{"boom"}, debugEnv: "1", want: []string{"goroutine"}, notWant: []string{"--verbose for the stack"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("LFED_REEXEC", tc.reexec)
+			t.Setenv("LFED_DEBUG", tc.debugEnv)
+			root := panicTree()
+			var errOut bytes.Buffer
+			root.SetErr(&errOut)
+			m := Manifest{Name: "demo", Version: "0.1.0", IssuesURL: tc.issues}
+			if code := run(context.Background(), root, m, tc.args); code != clierr.ExitError {
+				t.Fatalf("exit %d, want %d", code, clierr.ExitError)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(errOut.String(), w) {
+					t.Errorf("missing %q in:\n%s", w, errOut.String())
+				}
+			}
+			for _, w := range tc.notWant {
+				if strings.Contains(errOut.String(), w) {
+					t.Errorf("unexpected %q in:\n%s", w, errOut.String())
+				}
+			}
+		})
+	}
+}
+
+type panickingFlag struct{}
+
+func (panickingFlag) String() string   { return "" }
+func (panickingFlag) Set(string) error { panic("early") }
+func (panickingFlag) Type() string     { return "string" }
+
+func TestVerboseDoesNotLeakIntoNextCrash(t *testing.T) {
+	t.Setenv("LFED_DEBUG", "")
+	m := Manifest{Name: "demo"}
+	run(context.Background(), panicTree(), m, []string{"--verbose", "boom"})
+	root := &cobra.Command{Use: "lfed-demo", RunE: func(*cobra.Command, []string) error { return nil }}
+	root.Flags().Var(panickingFlag{}, "bad", "")
+	var errOut bytes.Buffer
+	root.SetErr(&errOut)
+	if code := run(context.Background(), root, m, []string{"--bad", "x"}); code != clierr.ExitError {
+		t.Fatalf("exit %d", code)
+	}
+	if strings.Contains(errOut.String(), "goroutine") || !strings.Contains(errOut.String(), "version: lfed-demo unknown\n") {
+		t.Errorf("crash report:\n%s", errOut.String())
+	}
+}
+
+func TestMetadataIssuesURL(t *testing.T) {
+	for _, url := range []string{"", "https://tracker.example/new"} {
+		root := tree()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		run(context.Background(), root, Manifest{Name: "demo", IssuesURL: url}, []string{"__metadata"})
+		if got := strings.Contains(out.String(), `"issues_url"`); got != (url != "") {
+			t.Errorf("issues_url %q: manifest %s", url, out.String())
+		}
+	}
+}

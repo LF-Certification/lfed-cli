@@ -3,7 +3,10 @@ package plugin
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,7 +32,15 @@ func Serve(root *cobra.Command, m Manifest) {
 	os.Exit(code)
 }
 
-func run(ctx context.Context, root *cobra.Command, m Manifest, args []string) int {
+func run(ctx context.Context, root *cobra.Command, m Manifest, args []string) (code int) {
+	invokedArgs := args
+	defer func() {
+		if v := recover(); v != nil {
+			invoked, binary := crashNames(m, root)
+			reportCrash(root.ErrOrStderr(), v, invoked, binary, m, invokedArgs, verboseRequested(root.PersistentFlags()), debug.Stack())
+			code = clierr.ExitError
+		}
+	}()
 	Prepare(root, m)
 	exec := root
 	if os.Getenv("LFED_REEXEC") != "" {
@@ -42,11 +53,53 @@ func run(ctx context.Context, root *cobra.Command, m Manifest, args []string) in
 	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		return clierr.ExitSIGINT
 	}
-	code := Fail(root, err)
+	code = Fail(root, err)
 	if code != clierr.ExitUsage && ctx.Err() != nil {
 		return clierr.ExitSIGINT
 	}
 	return code
+}
+
+func crashNames(m Manifest, root *cobra.Command) (invoked, binary string) {
+	if m.Name == "" {
+		name := root.Name()
+		if name == "" {
+			name = "the plugin"
+		}
+		return name, name
+	}
+	binary = "lfed-" + m.Name
+	if os.Getenv("LFED_REEXEC") != "" {
+		return "lfed " + m.Name, binary
+	}
+	return binary, binary
+}
+
+func verboseRequested(flags *pflag.FlagSet) bool {
+	if f := flags.Lookup("verbose"); f != nil && f.Changed {
+		on, _ := flags.GetBool("verbose")
+		return on
+	}
+	return os.Getenv("LFED_DEBUG") != ""
+}
+
+func reportCrash(w io.Writer, panicValue any, invoked, binary string, m Manifest, args []string, verbose bool, stack []byte) {
+	ver := m.Version
+	if ver == "" {
+		ver = "unknown"
+	}
+	fmt.Fprintf(w, "%s: internal error: %v\n", invoked, panicValue)
+	fmt.Fprintf(w, "This is a bug in %s, not a mistake in the command.\n", binary)
+	fmt.Fprintf(w, "version: %s %s\n", binary, ver)
+	fmt.Fprintf(w, "command: %s\n", strings.Join(append([]string{invoked}, args...), " "))
+	if m.IssuesURL != "" {
+		fmt.Fprintf(w, "report:  %s\n", m.IssuesURL)
+	}
+	if verbose {
+		fmt.Fprintf(w, "\n%s", stack)
+	} else {
+		fmt.Fprintln(w, "Run the command again with --verbose for the stack trace.")
+	}
 }
 
 // Fail prints err on the error stream of cmd, as Serve does for an error
