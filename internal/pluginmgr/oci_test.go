@@ -242,7 +242,7 @@ func TestInstallFromOCIPicksHighestCompatible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Source != p.Source || got.Manifest != p.Manifest {
+	if got.Source != p.Source || !reflect.DeepEqual(got.Manifest, p.Manifest) {
 		t.Errorf("Lookup = %+v, want %+v", got, p)
 	}
 }

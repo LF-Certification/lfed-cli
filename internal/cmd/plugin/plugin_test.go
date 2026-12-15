@@ -296,8 +296,13 @@ func TestCatalogAddListRemove(t *testing.T) {
 
 func buildPlugin(t *testing.T, name string) string {
 	t.Helper()
+	return buildPluginNeeding(t, name, "")
+}
+
+func buildPluginNeeding(t *testing.T, name, needs string) string {
+	t.Helper()
 	bin := filepath.Join(t.TempDir(), "lfed-"+name)
-	build := exec.Command("go", "build", "-ldflags", "-X main.name="+name, "-o", bin, "./testdata/namedplugin")
+	build := exec.Command("go", "build", "-ldflags", "-X main.name="+name+" -X main.needs="+needs, "-o", bin, "./testdata/namedplugin")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", name, err, out)
 	}
@@ -417,5 +422,70 @@ func TestInstallKeepsEarlierFailuresWhenCanceled(t *testing.T) {
 	}
 	if installed(t, dir, "beta") {
 		t.Error("beta was installed after cancellation")
+	}
+}
+
+func TestInstallWarnsAboutMissingPrerequisite(t *testing.T) {
+	t.Setenv("LFED_PLUGIN_DIR", t.TempDir())
+	bin := buildPluginNeeding(t, "needy", "lfed-test-no-such-binary")
+
+	f, out, errOut := newFactory("table")
+	if err := execute(t, f, "install", bin); err != nil {
+		t.Fatal(err)
+	}
+	want := "warning: plugin needy needs lfed-test-no-such-binary, which is not on PATH: renders output; install it with: brew install lfed-test-no-such-binary\n"
+	if !strings.Contains(errOut.String(), want) {
+		t.Errorf("stderr = %q, want it to contain %q", errOut.String(), want)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q", out.String())
+	}
+
+	f, _, errOut = newFactory("table")
+	f.Quiet = true
+	if err := execute(t, f, "install", bin); err != nil {
+		t.Fatal(err)
+	}
+	if errOut.Len() != 0 {
+		t.Errorf("--quiet stderr = %q", errOut.String())
+	}
+
+	f, out, _ = newFactory("json")
+	if err := execute(t, f, "install", bin); err != nil {
+		t.Fatal(err)
+	}
+	var results []installResult
+	if err := json.Unmarshal(out.Bytes(), &results); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, out)
+	}
+	if len(results) != 1 || len(results[0].MissingPrerequisites) != 1 ||
+		results[0].MissingPrerequisites[0] != (sdkplugin.Prerequisite{Binary: "lfed-test-no-such-binary", Why: "renders output", Install: "brew install lfed-test-no-such-binary"}) {
+		t.Errorf("json = %s", out)
+	}
+}
+
+func TestInstallSilentWhenPrerequisiteOnPath(t *testing.T) {
+	t.Setenv("LFED_PLUGIN_DIR", t.TempDir())
+	pathDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(pathDir, "lfed-test-present"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := buildPluginNeeding(t, "content", "lfed-test-present")
+	t.Setenv("PATH", pathDir)
+
+	f, _, errOut := newFactory("table")
+	if err := execute(t, f, "install", bin); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(errOut.String(), "warning") {
+		t.Errorf("stderr = %q", errOut.String())
+	}
+
+	f, out, _ := newFactory("json")
+	if err := execute(t, f, "install", bin); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "missing_prerequisites") {
+		t.Errorf("json = %s", out)
 	}
 }

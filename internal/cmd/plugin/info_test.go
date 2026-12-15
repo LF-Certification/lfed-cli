@@ -188,3 +188,41 @@ func TestInstallArg(t *testing.T) {
 		}
 	}
 }
+
+func TestInfoPrerequisites(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LFED_PLUGIN_DIR", dir)
+	writeRecord(t, dir, "needy", `{"name": "needy", `+manifestJSON+`,
+	  "prerequisites": [{"binary": "kubectl", "why": "talks to clusters", "install": "brew install kubectl"}, {"binary": "jq"}],
+	  "source": {"type": "path", "path": "/src/lfed-needy"}}`)
+
+	f, out, _ := newFactory("table")
+	f.IOStreams.SetStdoutTTY(true)
+	if err := execute(t, f, "info", "needy"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "PREREQUISITES  kubectl (talks to clusters), jq\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("terminal lacks %q:\n%s", want, out)
+	}
+	if got, want := run(t, "table", "info", "needy"), "\nPREREQUISITES\tkubectl (talks to clusters), jq\n"; !strings.Contains(got, want) {
+		t.Errorf("piped lacks %q:\n%s", want, got)
+	}
+
+	var row struct {
+		Prerequisites []map[string]string `json:"prerequisites"`
+	}
+	if err := json.Unmarshal([]byte(run(t, "json", "info", "needy")), &row); err != nil {
+		t.Fatal(err)
+	}
+	if len(row.Prerequisites) != 2 || row.Prerequisites[0]["install"] != "brew install kubectl" || row.Prerequisites[1]["binary"] != "jq" {
+		t.Errorf("json prerequisites = %v", row.Prerequisites)
+	}
+
+	writeRecord(t, dir, "plain", `{"name": "plain", `+manifestJSON+`, "source": {"type": "path", "path": "/src/lfed-plain"}}`)
+	if got := run(t, "table", "info", "plain"); strings.Contains(got, "PREREQUISITES") {
+		t.Errorf("table has PREREQUISITES without any:\n%s", got)
+	}
+	if got := run(t, "json", "info", "plain"); strings.Contains(got, "prerequisites") {
+		t.Errorf("json has prerequisites without any:\n%s", got)
+	}
+}
