@@ -23,6 +23,10 @@ This document defines CLI design rules for `lfed`, its plugin SDK (`sdk/`), and 
    - **cli.style rule:** Prefer single-word flag names.
    - **lfed behavior:** Signature verification flags keep the multi-word names `--certificate-identity-regexp` and `--certificate-oidc-issuer`.
    - **Rationale:** These flags mirror `cosign` directly so operators can reuse existing Sigstore verification flags without translating names.
+4. **`init` for scaffolding local workspace directories (overrides cli.style #05).**
+   - **cli.style rule:** Reuse standard CRUD resource verbs (`create`, `get`, `list`, `describe`, `update`, `delete`, `run`, `preview`).
+   - **lfed behavior:** Commands and plugins that scaffold a new local workspace or item directory MAY use `init` instead of `create`.
+   - **Rationale:** Scaffolding local files on disk differs from creating a remote platform resource. `init` is the established convention across developer tools such as `git init`, `go mod init`, `npm init`, and `terraform init`, and avoids confusion with creating remote records.
 
 ## Grammar and naming
 
