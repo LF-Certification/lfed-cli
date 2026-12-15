@@ -99,11 +99,8 @@ A plugin command that changes nothing on request MUST name the flag `--dry-run`.
 
 ## Design
 
-`lfed` follows [cli.style](https://cli.style/). It departs from that guide in three places:
-
-1. The plugin commands use the package manager verbs `install`, `remove`, `upgrade`, `search` and `info`, not `create`, `delete` and `get`. Users know these verbs from other package managers.
-2. The flag that changes nothing is `--dry-run`, not `--preview`. "Preview" names a platform concept.
-3. `--certificate-identity-regexp` and `--certificate-oidc-issuer` keep the `cosign` names, although they are not one word.
+`lfed` follows [cli.style](https://cli.style/docs/) as its primary CLI standard, with explicit, maintainer-approved exceptions.
+See [ADR 0002](docs/adr/0002-follow-cli-style-with-explicit-exceptions.md) for the policy and [docs/cli-style-guidelines.md](docs/cli-style-guidelines.md) for the guidelines digest and agreed exceptions.
 
 ## Catalog
 
