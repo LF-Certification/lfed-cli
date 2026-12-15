@@ -19,10 +19,10 @@ This document defines CLI design rules for `lfed`, its plugin SDK (`sdk/`), and 
    - **cli.style rule:** Name the no-op simulation flag `--preview`.
    - **lfed behavior:** Commands and plugins that support a no-op mode MUST name the flag `--dry-run`.
    - **Rationale:** "Preview" is a platform term. A preview attempt provisions an environment. Reusing `--preview` for a read-only flag would mislead users, and `--dry-run` is well established across tools such as `kubectl`, `git`, and `rsync`.
-3. **Cosign certificate verification flag names (overrides cli.style #17).**
+3. **Multi-word flag names matching domain attributes or upstream tools (overrides cli.style #17).**
    - **cli.style rule:** Prefer single-word flag names.
-   - **lfed behavior:** Signature verification flags keep the multi-word names `--certificate-identity-regexp` and `--certificate-oidc-issuer`.
-   - **Rationale:** These flags mirror `cosign` directly so operators can reuse existing Sigstore verification flags without translating names.
+   - **lfed behavior:** Prefer kebab-case multi-word flag names when a flag maps to a multi-word domain model attribute (for example, `--candidate-username`, `--candidate-timezone`, `--assessment-code`) or mirrors an established upstream tool's flags (such as `cosign`'s `--certificate-identity-regexp` and `--certificate-oidc-issuer`). Use single-word names when no multi-word domain attribute or upstream convention applies.
+   - **Rationale:** Matching domain model attributes avoids ambiguous abbreviations (such as shortening `candidate_username` to `--candidate` alongside `candidate_name` and `candidate_timezone`, or `assessment_code` alongside `assessment_track`) and keeps CLI flags predictable for humans, scripts, and agents working against service APIs. Preserving upstream flag names lets operators reuse flags from tools such as `cosign` without translating names.
 4. **`init` for scaffolding local workspace directories (overrides cli.style #05).**
    - **cli.style rule:** Reuse standard CRUD resource verbs (`create`, `get`, `list`, `describe`, `update`, `delete`, `run`, `preview`).
    - **lfed behavior:** Commands and plugins that scaffold a new local workspace or item directory MAY use `init` instead of `create`.
@@ -36,7 +36,7 @@ This document defines CLI design rules for `lfed`, its plugin SDK (`sdk/`), and 
 - Reuse a small shared verb set (`create`, `get`, `list`, `describe`, `update`, `delete`, `run`) across nouns (cli.style #05).
 - Pass the target as a positional argument and every other option as a named flag. Never put an optional positional argument before a required one (cli.style #06).
 - Honor `--` as the end of flags (cli.style #07).
-- Name flags after the user-visible outcome rather than internal mechanisms, and prefer single-word names where practical (cli.style #16, #17).
+- Name flags after the user-visible outcome rather than internal mechanisms. Prefer kebab-case multi-word names when matching domain model attributes or upstream tool flags (House override #3), and single-word names otherwise (cli.style #16, #17).
 
 ## Flags, configuration, and precedence
 
