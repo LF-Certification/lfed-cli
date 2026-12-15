@@ -26,10 +26,11 @@ func exitCodes() string {
 
 		With --json, an error is one line of JSON on stderr:
 
-		    {"error":{"code":"NOT_FOUND","message":"...","run":"..."}}
+		    {"error":{"code":"NOT_FOUND","exit_code":4,"message":"...","run":"...","retryable":false}}
 
-		"code" is the name in the second column. "run" is absent when no
-		command corrects the error.
+		"code" is the name in the second column. "exit_code" is the number
+		in the first column. "run" is absent when no command corrects the
+		error. "retryable" is true when retrying the command may succeed.
 
 		lfed reserves the codes 7 to 9. A plugin command exits with the exit
 		code of the plugin. A plugin uses the codes in the table for the

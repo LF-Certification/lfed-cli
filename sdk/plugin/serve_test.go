@@ -141,7 +141,7 @@ func TestErrorCodeSetsExitCodeAndJSONForm(t *testing.T) {
 	root = failing()
 	errOut.Reset()
 	root.SetErr(&errOut)
-	want := `{"error":{"code":"NOT_FOUND","message":"no target x","run":"lfed demo targets list"}}` + "\n"
+	want := `{"error":{"code":"NOT_FOUND","exit_code":4,"message":"no target x","run":"lfed demo targets list","retryable":false}}` + "\n"
 	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"get", "--json"}); code != 4 || errOut.String() != want {
 		t.Fatalf("json: exit %d stderr %q", code, errOut.String())
 	}

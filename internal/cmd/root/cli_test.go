@@ -142,8 +142,8 @@ func TestErrorFormsAndExitCodes(t *testing.T) {
 		{[]string{"version", "extra"}, 2, "lfed: unexpected argument \"extra\"; usage: lfed version [flags]\nrun: lfed version --help\n"},
 		{[]string{"context", "current"}, 2, "lfed: no context is set\nrun: lfed context use <dev|staging|prod>\n"},
 		{[]string{"plugin", "info", "nosuch"}, 4, "lfed: plugin \"nosuch\" is not installed\nrun: lfed plugin list\n"},
-		{[]string{"plugin", "info", "nosuch", "--json"}, 4, `{"error":{"code":"NOT_FOUND","message":"plugin \"nosuch\" is not installed","run":"lfed plugin list"}}` + "\n"},
-		{[]string{"--json", "context", "current"}, 2, `{"error":{"code":"USAGE","message":"no context is set","run":"lfed context use <dev|staging|prod>"}}` + "\n"},
+		{[]string{"plugin", "info", "nosuch", "--json"}, 4, `{"error":{"code":"NOT_FOUND","exit_code":4,"message":"plugin \"nosuch\" is not installed","run":"lfed plugin list","retryable":false}}` + "\n"},
+		{[]string{"--json", "context", "current"}, 2, `{"error":{"code":"USAGE","exit_code":2,"message":"no context is set","run":"lfed context use <dev|staging|prod>","retryable":false}}` + "\n"},
 	}
 	for _, tc := range cases {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {

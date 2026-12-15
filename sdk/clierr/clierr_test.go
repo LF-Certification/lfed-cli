@@ -53,12 +53,66 @@ func TestPrintForms(t *testing.T) {
 	}
 	buf.Reset()
 	Print(&buf, "lfed", err, true)
-	if got, want := buf.String(), `{"error":{"code":"NOT_FOUND","message":"plugin \"x\" is not installed","run":"lfed plugin list"}}`+"\n"; got != want {
+	if got, want := buf.String(), `{"error":{"code":"NOT_FOUND","exit_code":4,"message":"plugin \"x\" is not installed","run":"lfed plugin list","retryable":false}}`+"\n"; got != want {
 		t.Errorf("json = %q, want %q", got, want)
 	}
 	buf.Reset()
 	Print(&buf, "lfed", errors.New("boom"), true)
-	if got, want := buf.String(), `{"error":{"code":"ERROR","message":"boom"}}`+"\n"; got != want {
+	if got, want := buf.String(), `{"error":{"code":"ERROR","exit_code":1,"message":"boom","retryable":false}}`+"\n"; got != want {
 		t.Errorf("json without run = %q, want %q", got, want)
+	}
+	buf.Reset()
+	Print(&buf, "lfed", New(General, "timeout").WithRetryable(true), true)
+	if got, want := buf.String(), `{"error":{"code":"ERROR","exit_code":1,"message":"timeout","retryable":true}}`+"\n"; got != want {
+		t.Errorf("json retryable = %q, want %q", got, want)
+	}
+}
+
+func TestPrintJSONExitCodeAndRetryableByCode(t *testing.T) {
+	cases := []struct {
+		code Code
+		exit int
+	}{
+		{General, 1},
+		{Usage, 2},
+		{AuthRequired, 3},
+		{NotFound, 4},
+		{Conflict, 5},
+		{Untrusted, 6},
+	}
+	for _, tc := range cases {
+		var buf bytes.Buffer
+		Print(&buf, "lfed", New(tc.code, "fail"), true)
+		want := fmt.Sprintf(`{"error":{"code":%q,"exit_code":%d,"message":"fail","retryable":false}}`+"\n", tc.code, tc.exit)
+		if got := buf.String(); got != want {
+			t.Errorf("%s: got %q, want %q", tc.code, got, want)
+		}
+	}
+}
+
+func TestRetryableOf(t *testing.T) {
+	base := New(General, "transient")
+	retryable := base.WithRetryable(true)
+	if base.IsRetryable() {
+		t.Error("WithRetryable MUST NOT mutate the receiver")
+	}
+	if !RetryableOf(retryable) {
+		t.Error("WithRetryable(true) MUST be retryable")
+	}
+	if RetryableOf(retryable.WithRetryable(false)) {
+		t.Error("WithRetryable(false) MUST NOT be retryable")
+	}
+	if !RetryableOf(fmt.Errorf("fetch: %w", retryable)) {
+		t.Error("retryable MUST survive wrapping")
+	}
+	if RetryableOf(nil) || RetryableOf(errors.New("plain")) || RetryableOf(base) {
+		t.Error("nil, plain, and default errors MUST NOT be retryable")
+	}
+	r2 := New(General, "also transient").WithRetryable(true)
+	if !RetryableOf(errors.Join(retryable, r2)) {
+		t.Error("joined retryable errors MUST be retryable")
+	}
+	if RetryableOf(errors.Join(retryable, base)) || RetryableOf(errors.Join(base, retryable)) {
+		t.Error("mixed joined errors MUST NOT be retryable")
 	}
 }
