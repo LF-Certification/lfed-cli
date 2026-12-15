@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -119,6 +120,7 @@ var infoColumns = []output.Column[infoRow]{
 	{Header: "source", Value: func(r infoRow) string { return r.Source.String() }},
 	{Header: "summary", Value: func(r infoRow) string { return r.Summary }},
 	{Header: "requires lfed", Value: func(r infoRow) string { return r.RequiresLfed }},
+	{Header: "prerequisites", Value: infoRow.prerequisites},
 	{Header: "owner", Value: func(r infoRow) string { return r.Owner }},
 	{Header: "homepage", Value: func(r infoRow) string { return r.Homepage }},
 	{Header: "installed", Value: func(r infoRow) string {
@@ -181,4 +183,15 @@ func newInfoCmd(f *cmdutil.Factory) *cobra.Command {
 			return output.PrintOne(f.Printer(), newInfoRow(inst, f.Version), infoColumns)
 		},
 	}
+}
+
+func (r infoRow) prerequisites() string {
+	parts := make([]string, len(r.Prerequisites))
+	for i, req := range r.Prerequisites {
+		parts[i] = req.Binary
+		if req.Why != "" {
+			parts[i] += " (" + req.Why + ")"
+		}
+	}
+	return strings.Join(parts, ", ")
 }

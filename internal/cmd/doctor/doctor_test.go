@@ -251,3 +251,29 @@ func TestPipedOutputPutsTheFixInTheFourthField(t *testing.T) {
 		t.Errorf("token check = %q, want status warn and fix %q", token, want)
 	}
 }
+
+func TestOfflineWarnsAboutMissingPrerequisites(t *testing.T) {
+	fx := newFixture(t)
+	present := filepath.Join(os.Getenv("PATH"), "present")
+	if err := os.MkdirAll(filepath.Dir(present), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(present, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fx.writePlugin(t, "needy", `{"schema_version":"1","name":"needy","version":"1.0.0","summary":"Test","requires_lfed":">=0.1.0",
+	  "prerequisites":[{"binary":"present"},{"binary":"absent","why":"renders output","install":"brew install absent"}],
+	  "source":{"type":"path","path":"/src/lfed-needy"}}`)
+
+	checks, _ := fx.run(t, "--offline")
+	if got := checks["plugin needy"]; got.Status != statusOK {
+		t.Errorf("plugin needy: %+v", got)
+	}
+	got := checks["plugin needy prerequisite absent"]
+	if got.Status != statusWarn || got.Detail != "absent is not on PATH; renders output" || got.Fix != "brew install absent" {
+		t.Errorf("prerequisite absent = %+v", got)
+	}
+	if got, ok := checks["plugin needy prerequisite present"]; ok {
+		t.Errorf("present prerequisite reported: %+v", got)
+	}
+}

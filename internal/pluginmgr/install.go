@@ -334,6 +334,11 @@ func validate(m sdkplugin.Manifest, running string, reserved []string) error {
 	if m.Summary == "" {
 		return errors.New("summary is empty")
 	}
+	for i, req := range m.Prerequisites {
+		if req.Binary == "" {
+			return fmt.Errorf("prerequisites[%d].binary is empty", i)
+		}
+	}
 	err := CheckLfedVersion(m.RequiresLfed, running)
 	var incompatible *IncompatibleError
 	if errors.As(err, &incompatible) {
