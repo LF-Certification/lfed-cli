@@ -68,7 +68,7 @@ Without `--json`, a pipe gets one record on each line, tab-separated, with no he
 A command that changes state prints one line on stderr. `--quiet` removes it.
 
 `lfed help exit-codes` lists the exit codes. An error names the command that corrects it on a `run:` line.
-With `--json`, an error is one line of JSON on stderr: `{"error":{"code":"NOT_FOUND","message":"...","run":"..."}}`.
+With `--json`, an error is one line of JSON on stderr: `{"error":{"code":"NOT_FOUND","exit_code":4,"message":"...","run":"...","retryable":false}}`.
 `lfed help --json` prints the command tree, the flags and the exit codes.
 
 `lfed plugin search` exits nonzero if it cannot read any catalog.

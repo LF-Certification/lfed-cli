@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
 
 func mustNew(t *testing.T, baseURL string, opts ...Option) *Client {
@@ -82,6 +84,21 @@ func TestHTTPErrorUnmappedStatus(t *testing.T) {
 	}
 	if err.Error() != "HTTP 500: boom" {
 		t.Errorf("message %q", err.Error())
+	}
+}
+
+func TestHTTPErrorIsRetryable(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, 500, 502, 503, 504} {
+		err := &HTTPError{StatusCode: status, Message: "busy"}
+		if !err.IsRetryable() || !clierr.RetryableOf(err) {
+			t.Errorf("status %d: want retryable", status)
+		}
+	}
+	for _, status := range []int{400, 401, 403, 404, 409, 422} {
+		err := &HTTPError{StatusCode: status, Message: "nope"}
+		if err.IsRetryable() || clierr.RetryableOf(err) {
+			t.Errorf("status %d: want non-retryable", status)
+		}
 	}
 }
 

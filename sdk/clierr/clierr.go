@@ -82,13 +82,15 @@ func CodeForExit(exit int) Code {
 	return General
 }
 
-// Error is an error with a Code and, optionally, the command that corrects
-// the failure.
+// Error is an error with a Code, an optional command that corrects the
+// failure, and whether the caller MAY retry it.
 type Error struct {
 	Code Code
 	Err  error
 	// Run is a command line that corrects the failure. It MAY be empty.
 	Run string
+	// Retryable reports whether retrying the command may succeed.
+	Retryable bool
 }
 
 // New returns an Error with the message msg.
@@ -116,15 +118,24 @@ func (e *Error) WithRun(command string) *Error {
 	return &c
 }
 
+// WithRetryable returns a copy of e with Retryable set to retryable.
+func (e *Error) WithRetryable(retryable bool) *Error {
+	c := *e
+	c.Retryable = retryable
+	return &c
+}
+
 func (e *Error) Error() string { return e.Err.Error() }
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// ErrorCode and FixCommand let CodeOf and RunOf read e. Another error type
-// MAY implement one or both to carry a Code or a command.
+// ErrorCode, FixCommand, and IsRetryable let CodeOf, RunOf, and RetryableOf
+// read e. Another error type MAY implement any of them.
 func (e *Error) ErrorCode() Code { return e.Code }
 
 func (e *Error) FixCommand() string { return e.Run }
+
+func (e *Error) IsRetryable() bool { return e.Retryable }
 
 // CodeOf returns the Code of err, and General when err has none. For the
 // result of errors.Join it returns General unless all errors agree.
@@ -158,6 +169,29 @@ func RunOf(err error) string {
 	return ""
 }
 
+// RetryableOf reports whether retrying the command that returned err may
+// succeed. For the result of errors.Join it returns true only when all
+// errors are retryable.
+func RetryableOf(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs := joined.Unwrap()
+		if len(errs) == 0 {
+			return false
+		}
+		for _, e := range errs {
+			if !RetryableOf(e) {
+				return false
+			}
+		}
+		return true
+	}
+	var retryable interface{ IsRetryable() bool }
+	if errors.As(err, &retryable) {
+		return retryable.IsRetryable()
+	}
+	return false
+}
+
 // ExitCode returns the exit code for err, and ExitOK for nil.
 func ExitCode(err error) int {
 	if err == nil {
@@ -171,21 +205,29 @@ type envelope struct {
 }
 
 type body struct {
-	Code    Code   `json:"code"`
-	Message string `json:"message"`
-	Run     string `json:"run,omitempty"`
+	Code      Code   `json:"code"`
+	ExitCode  int    `json:"exit_code"`
+	Message   string `json:"message"`
+	Run       string `json:"run,omitempty"`
+	Retryable bool   `json:"retryable"`
 }
 
 // Print writes err to w. The plain form is "<name>: <message>" and, when
 // err names a command, a second line "run: <command>". The JSON form is
-// one line: {"error":{"code":...,"message":...,"run":...}}.
+// one line: {"error":{"code":...,"exit_code":...,"message":...,"run":...,"retryable":...}}.
 func Print(w io.Writer, name string, err error, asJSON bool) {
 	run := RunOf(err)
 	if asJSON {
 		var line bytes.Buffer
 		enc := json.NewEncoder(&line)
 		enc.SetEscapeHTML(false)
-		_ = enc.Encode(envelope{Error: body{Code: CodeOf(err), Message: err.Error(), Run: run}})
+		_ = enc.Encode(envelope{Error: body{
+			Code:      CodeOf(err),
+			ExitCode:  ExitCode(err),
+			Message:   err.Error(),
+			Run:       run,
+			Retryable: RetryableOf(err),
+		}})
 		_, _ = w.Write(line.Bytes())
 		return
 	}
