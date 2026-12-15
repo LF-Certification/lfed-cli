@@ -28,14 +28,15 @@ standard for `lfed`, its plugin SDK (`sdk/`), and first-party plugins.
    justify a specific exception, not as alternative standards.
 3. **Explicit exceptions require a strong argument and quorum.** A departure
    from `cli.style` is allowed only when a contributor presents a concrete
-   argument for why `cli.style` is a poor fit and a majority of active
+   argument for why `cli.style` is a poor fit and a quorum of active
    maintainers approve it on the pull request that records the exception.
-4. **Track exceptions in one short list.** Approved departures live in
-   [`docs/cli-style-exceptions.md`](../cli-style-exceptions.md), not ad hoc in
-   individual commands. Each entry records the `cli.style` rule, what `lfed`
-   does instead, and the rationale or precedent. A broad structural exception
-   that changes command design across the CLI may also carry its own ADR linked
-   from that list.
+4. **Maintain one guidelines digest and exception list.** Approved departures
+   and a concise summary of common `cli.style` rules live together in
+   [`docs/cli-style-guidelines.md`](../cli-style-guidelines.md), not ad hoc in
+   individual commands. Each exception records the `cli.style` rule, what
+   `lfed` does instead, and the rationale or precedent. A broad structural
+   exception that changes command design across the CLI may also carry its own
+   ADR linked from that file.
 
 This decision governs CLI interface style. It does not dictate internal code
 architecture or third-party plugins distributed outside our catalogs.
@@ -55,10 +56,11 @@ architecture or third-party plugins distributed outside our catalogs.
 
 ## Consequences
 
-- Contributors have one default reference (`cli.style`) and one exception list
-  (`docs/cli-style-exceptions.md`) to consult when designing commands or flags.
+- Contributors and coding agents have one local reference
+  (`docs/cli-style-guidelines.md`) covering common `cli.style` rules and every
+  approved exception, with `cli.style` as the full upstream standard.
 - Style discussions narrow to a concrete question: does this case justify adding
-  an entry to the shared exception list?
+  an exception to `docs/cli-style-guidelines.md`?
 - Maintainers must keep the exception list short and require quorum for every
   addition. If the list grows long enough to rival the primary standard, we
   should revisit whether `cli.style` is still the right default.

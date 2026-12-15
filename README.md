@@ -100,7 +100,7 @@ A plugin command that changes nothing on request MUST name the flag `--dry-run`.
 ## Design
 
 `lfed` follows [cli.style](https://cli.style/docs/) as its primary CLI standard, with explicit, maintainer-approved exceptions.
-See [ADR 0002](docs/adr/0002-follow-cli-style-with-explicit-exceptions.md) for the policy and [docs/cli-style-exceptions.md](docs/cli-style-exceptions.md) for the current list of departures.
+See [ADR 0002](docs/adr/0002-follow-cli-style-with-explicit-exceptions.md) for the policy and [docs/cli-style-guidelines.md](docs/cli-style-guidelines.md) for the guidelines digest and agreed exceptions.
 
 ## Catalog
 
