@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -39,10 +40,10 @@ func TestMetadataPrintsManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.SchemaVersion = ManifestSchemaVersion
-	if m != in {
+	if !reflect.DeepEqual(m, in) {
 		t.Errorf("manifest %+v, want %+v", m, in)
 	}
-	for _, key := range []string{"commands", "sdk_version"} {
+	for _, key := range []string{"commands", "sdk_version", "prerequisites"} {
 		if strings.Contains(out.String(), key) {
 			t.Errorf("manifest leaks %q:\n%s", key, out.String())
 		}
@@ -421,5 +422,27 @@ func TestUnderLfedUsageAndErrorsReadLfedName(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "list") {
 		t.Fatalf("completion lost the subtree:\n%s", out.String())
+	}
+}
+
+func TestMetadataPrintsPrerequisites(t *testing.T) {
+	root := tree()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	in := Manifest{Name: "demo", Version: "0.1.0", RequiresLfed: ">=0.1.0 <1", Summary: "Demo",
+		Prerequisites: []Prerequisite{{Binary: "kubectl", Why: "talks to clusters", Install: "brew install kubectl"}, {Binary: "jq"}}}
+	if code := run(context.Background(), root, in, []string{"__metadata"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	var m Manifest
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	in.SchemaVersion = ManifestSchemaVersion
+	if !reflect.DeepEqual(m, in) {
+		t.Errorf("manifest %+v, want %+v", m, in)
+	}
+	if strings.Contains(out.String(), `"jq","why"`) {
+		t.Errorf("empty why not omitted:\n%s", out.String())
 	}
 }

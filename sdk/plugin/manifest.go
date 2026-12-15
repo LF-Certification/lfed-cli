@@ -11,4 +11,14 @@ type Manifest struct {
 	Summary string `json:"summary"`
 
 	RequiresLfed string `json:"requires_lfed"`
+
+	// Prerequisites lists the executables the plugin needs on PATH.
+	Prerequisites []Prerequisite `json:"prerequisites,omitempty"`
+}
+
+// Prerequisite is an executable a plugin needs on PATH.
+type Prerequisite struct {
+	Binary  string `json:"binary"`
+	Why     string `json:"why,omitempty"`
+	Install string `json:"install,omitempty"`
 }

@@ -26,6 +26,7 @@ import (
 	"go.ed.linuxfoundation.org/lfed/internal/credstore"
 	"go.ed.linuxfoundation.org/lfed/internal/pluginmgr"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
+	sdkplugin "go.ed.linuxfoundation.org/lfed/sdk/plugin"
 	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
@@ -397,6 +398,9 @@ func (d *doctor) plugins(ctx context.Context) {
 	}
 	for _, p := range plugins {
 		d.plugin(ctx, p, aliases)
+		if p.Err == nil {
+			d.prerequisites(p.Name, p.Plugin.Manifest.Prerequisites)
+		}
 	}
 }
 
@@ -554,5 +558,15 @@ func (d *doctor) plugin(ctx context.Context, r pluginmgr.PluginReport, aliases m
 		default:
 			d.add(name, statusOK, fmt.Sprintf("%s; the newest release for this lfed is %s", detail, newest), "")
 		}
+	}
+}
+
+func (d *doctor) prerequisites(plugin string, reqs []sdkplugin.Prerequisite) {
+	for _, req := range pluginmgr.MissingPrerequisites(reqs) {
+		detail := req.Binary + " is not on PATH"
+		if req.Why != "" {
+			detail += "; " + req.Why
+		}
+		d.add("plugin "+plugin+" prerequisite "+req.Binary, statusWarn, detail, req.Install)
 	}
 }

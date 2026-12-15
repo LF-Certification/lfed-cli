@@ -45,6 +45,8 @@ type installResult struct {
 	Version string `json:"version"`
 	Source  string `json:"source"`
 	Outcome string `json:"outcome"`
+
+	MissingPrerequisites []sdkplugin.Prerequisite `json:"missing_prerequisites,omitempty"`
 }
 
 func newInstallCmd(f *cmdutil.Factory) *cobra.Command {
@@ -126,10 +128,15 @@ func newInstallCmd(f *cmdutil.Factory) *cobra.Command {
 					errs = append(errs, err)
 					continue
 				}
+				missing := pluginmgr.MissingPrerequisites(p.Manifest.Prerequisites)
 				results = append(results, installResult{
 					Name: p.Manifest.Name, Version: p.Manifest.Version, Source: p.Source.String(), Outcome: outcomeInstalled,
+					MissingPrerequisites: missing,
 				})
 				f.Notef("installed %s %s from %s", p.Manifest.Name, p.Manifest.Version, p.Source)
+				for _, req := range missing {
+					f.Warnf("%s", missingPrerequisiteText(p.Manifest.Name, req))
+				}
 			}
 			// main prints nothing for an error that wraps context.Canceled,
 			// so the failures collected before the interrupt go back alone.
@@ -319,4 +326,15 @@ func Names() []string {
 		names = append(names, p.Manifest.Name+"\t"+p.Manifest.Summary)
 	}
 	return names
+}
+
+func missingPrerequisiteText(plugin string, req sdkplugin.Prerequisite) string {
+	msg := fmt.Sprintf("plugin %s needs %s, which is not on PATH", plugin, req.Binary)
+	if req.Why != "" {
+		msg += ": " + req.Why
+	}
+	if req.Install != "" {
+		msg += "; install it with: " + req.Install
+	}
+	return msg
 }
