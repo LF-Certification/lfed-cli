@@ -4,7 +4,8 @@ buildGoModule {
   pname = "lfed";
   inherit src version;
 
-  # Hash of the Go modules for go.sum. scripts/create-release.sh cli writes the file.
+  # go.mod replaces sdk with ./sdk; proxyVendor keeps ./sdk out of cached goModules.
+  proxyVendor = true;
   vendorHash = lib.fileContents ./vendor-hash;
 
   subPackages = [ "cmd/lfed" ];
