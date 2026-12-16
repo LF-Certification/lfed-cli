@@ -73,8 +73,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          if git diff --quiet "$BASE_SHA" HEAD -- flake.nix flake.lock nix CHANGELOG.md; then
-            echo "no change to the Nix files or CHANGELOG.md; skipping"
+          if git diff --quiet "$BASE_SHA" HEAD -- flake.nix flake.lock nix VERSION; then
+            echo "no change to the Nix files or VERSION; skipping"
             exit 0
           fi
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
