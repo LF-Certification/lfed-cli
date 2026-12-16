@@ -30,6 +30,8 @@ inputs.lfed.url = "github:LF-Certification/lfed-cli/nix-release";
 inputs.lfed.inputs.nixpkgs.follows = "nixpkgs";
 ```
 
+Following your own `nixpkgs` requires Go 1.27 or newer in that `nixpkgs`.
+
 Use `inputs.lfed.packages.${system}.default` or `inputs.lfed.overlays.default`.
 `nix flake update lfed` moves to the newest release.
 The package sets `LFED_NO_SELF_UPDATE=1`: `lfed update` refuses, and the release notice is off. Nix updates `lfed`.
