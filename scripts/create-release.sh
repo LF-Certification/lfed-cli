@@ -14,22 +14,33 @@ set -euo pipefail
 #       origin/main, so the tag is never on a squashed-away commit. Push
 #       with `git push origin <tag>`.
 #
+#   scripts/create-release.sh check [--tag <tag>] cli
+#       Verifies VERSION matches the top heading of CHANGELOG.md. With
+#       --tag, verifies VERSION also matches the given release tag.
+#
 # cli: tag vX.Y.Z, VERSION, changelog CHANGELOG.md, commits outside sdk/.
 # sdk: tag sdk/vX.Y.Z, changelog sdk/CHANGELOG.md, commits under sdk/.
 # A v* tag runs release.yml. An sdk/v* tag publishes through the Go proxy.
 
 main() {
-    local dry_run=false mode=changelog component=""
+    local dry_run=false mode=changelog component="" expected_tag=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --dry-run) dry_run=true ;;
+            --tag)
+                [ $# -ge 2 ] || die "--tag requires an argument"
+                expected_tag="$2"
+                shift
+                ;;
+            --tag=*) expected_tag="${1#--tag=}" ;;
             tag) mode=tag ;;
+            check) mode=check ;;
             cli|sdk) component="$1" ;;
             *) die "unknown argument $1" ;;
         esac
         shift
     done
-    [ -n "$component" ] || die "usage: $0 [--dry-run] [tag] cli|sdk"
+    [ -n "$component" ] || die "usage: $0 [--dry-run] [tag|check [--tag <tag>]] cli|sdk"
 
     local tag_prefix changelog version_file=""
     local -a paths
@@ -52,6 +63,7 @@ main() {
     case "$mode" in
         changelog) changelog "$dry_run" "$tag_prefix" "$changelog" "$version_file" "$tag_pattern" "${paths[@]}" ;;
         tag) tag_head "$tag_prefix" "$changelog" "$version_file" ;;
+        check) check_version "$tag_prefix" "$changelog" "$version_file" "$expected_tag" ;;
     esac
 }
 
@@ -100,13 +112,36 @@ changelog() {
     echo "Merge this commit into main, then run: $0 tag ${component}"
 }
 
+check_version() {
+    local tag_prefix="$1" changelog="$2" version_file="$3" expected_tag="$4"
+    [ -n "$version_file" ] || die "check mode requires a component with a version file"
+    [ -f "$version_file" ] || die "missing $version_file"
+    [ -f "$changelog" ] || die "missing $changelog"
+
+    local version changelog_version
+    version=$(tr -d '[:space:]' < "$version_file")
+    [ -n "$version" ] || die "$version_file is empty"
+
+    changelog_version=$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$changelog" | head -n 1)
+    [ -n "$changelog_version" ] || die "no version heading in $changelog"
+    [ "$version" = "$changelog_version" ] || die "$version_file ($version) does not match $changelog ($changelog_version)"
+
+    if [ -n "$expected_tag" ]; then
+        case "$expected_tag" in
+            "${tag_prefix}"*) ;;
+            *) die "tag ($expected_tag) does not start with $tag_prefix" ;;
+        esac
+        local tag_version="${expected_tag#"$tag_prefix"}"
+        [ "$version" = "$tag_version" ] || die "$version_file ($version) does not match tag $expected_tag ($tag_version)"
+    fi
+}
+
 tag_head() {
     local tag_prefix="$1" changelog="$2" version_file="$3"
     local version tag
     if [ -n "$version_file" ]; then
-        [ -f "$version_file" ] || die "missing $version_file"
+        check_version "$tag_prefix" "$changelog" "$version_file" ""
         version=$(tr -d '[:space:]' < "$version_file")
-        [ -n "$version" ] || die "$version_file is empty"
     else
         version=$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$changelog" | head -n 1)
         [ -n "$version" ] || die "no version heading in $changelog"

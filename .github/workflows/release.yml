@@ -25,6 +25,9 @@ jobs:
           git fetch --no-tags origin main || git rev-parse --verify origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "tag commit is not on main"; exit 1; }
 
+      - name: Check VERSION matches tag
+        run: scripts/create-release.sh check --tag "$GITHUB_REF_NAME" cli
+
       - name: Install devbox
         uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
         with:
