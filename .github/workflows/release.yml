@@ -51,6 +51,11 @@ jobs:
       - name: Test
         run: devbox run -- make test
 
+      - name: Check the Nix flake
+        run: |
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix flake check --print-build-logs
+
       - name: Build and sign archives
         run: devbox run -- goreleaser release --clean
 
