@@ -4,16 +4,17 @@ set -euo pipefail
 # Release the host CLI or the SDK module in two steps.
 #
 #   scripts/create-release.sh [--dry-run] cli|sdk
-#       Writes the changelog for the next version and commits it. The next
+#       Writes the changelog (and VERSION for cli) and commits it. The next
 #       version comes from the Conventional Commits since the last tag.
 #       Push the commit, or open a pull request when main is protected.
 #
 #   scripts/create-release.sh tag cli|sdk
-#       Run on the merged commit: tags HEAD with the version at the top of
-#       the changelog. HEAD MUST be on origin/main, so the tag is never on
-#       a squashed-away commit. Push with `git push origin <tag>`.
+#       Run on the merged commit: tags HEAD with the version from VERSION
+#       (cli) or the top of sdk/CHANGELOG.md (sdk). HEAD MUST be on
+#       origin/main, so the tag is never on a squashed-away commit. Push
+#       with `git push origin <tag>`.
 #
-# cli: tag vX.Y.Z, changelog CHANGELOG.md, commits outside sdk/.
+# cli: tag vX.Y.Z, VERSION, changelog CHANGELOG.md, commits outside sdk/.
 # sdk: tag sdk/vX.Y.Z, changelog sdk/CHANGELOG.md, commits under sdk/.
 # A v* tag runs release.yml. An sdk/v* tag publishes through the Go proxy.
 
@@ -30,12 +31,13 @@ main() {
     done
     [ -n "$component" ] || die "usage: $0 [--dry-run] [tag] cli|sdk"
 
-    local tag_prefix changelog
+    local tag_prefix changelog version_file=""
     local -a paths
     case "$component" in
         cli)
             tag_prefix="v"
             changelog="CHANGELOG.md"
+            version_file="VERSION"
             paths=(--exclude-path "sdk/**")
             ;;
         sdk)
@@ -48,14 +50,14 @@ main() {
     local tag_pattern="^${tag_prefix}[0-9]"
 
     case "$mode" in
-        changelog) changelog "$dry_run" "$tag_prefix" "$changelog" "$tag_pattern" "${paths[@]}" ;;
-        tag) tag_head "$tag_prefix" "$changelog" ;;
+        changelog) changelog "$dry_run" "$tag_prefix" "$changelog" "$version_file" "$tag_pattern" "${paths[@]}" ;;
+        tag) tag_head "$tag_prefix" "$changelog" "$version_file" ;;
     esac
 }
 
 changelog() {
-    local dry_run="$1" tag_prefix="$2" changelog="$3" tag_pattern="$4"
-    shift 4
+    local dry_run="$1" tag_prefix="$2" changelog="$3" version_file="$4" tag_pattern="$5"
+    shift 5
     local -a paths=("$@")
 
     # Use --unreleased for the version and for the changelog. A full run drops
@@ -82,18 +84,33 @@ changelog() {
     local -a target=(--output "$changelog")
     [ ! -f "$changelog" ] || target=(--prepend "$changelog")
     git cliff --unreleased --tag "$next" "${paths[@]}" --tag-pattern "$tag_pattern" "${target[@]}"
-    git add "$changelog"
+    if [ -n "$version_file" ]; then
+        printf '%s\n' "${next#"$tag_prefix"}" > "$version_file"
+        git add "$changelog" "$version_file"
+    else
+        git add "$changelog"
+    fi
     git commit -m "chore(release): release $next"
 
-    echo "Updated $changelog for $next."
+    if [ -n "$version_file" ]; then
+        echo "Updated $changelog and $version_file for $next."
+    else
+        echo "Updated $changelog for $next."
+    fi
     echo "Merge this commit into main, then run: $0 tag ${component}"
 }
 
 tag_head() {
-    local tag_prefix="$1" changelog="$2"
+    local tag_prefix="$1" changelog="$2" version_file="$3"
     local version tag
-    version=$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$changelog" | head -n 1)
-    [ -n "$version" ] || die "no version heading in $changelog"
+    if [ -n "$version_file" ]; then
+        [ -f "$version_file" ] || die "missing $version_file"
+        version=$(tr -d '[:space:]' < "$version_file")
+        [ -n "$version" ] || die "$version_file is empty"
+    else
+        version=$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$changelog" | head -n 1)
+        [ -n "$version" ] || die "no version heading in $changelog"
+    fi
     tag="${tag_prefix}${version}"
 
     git diff-index --quiet HEAD -- || die "the working tree has uncommitted changes"
