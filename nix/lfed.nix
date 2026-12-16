@@ -1,6 +1,6 @@
 { lib, stdenv, buildGoModule, installShellFiles, makeBinaryWrapper, src, version }:
 
-buildGoModule {
+buildGoModule (finalAttrs: {
   pname = "lfed";
   inherit src version;
 
@@ -13,9 +13,10 @@ buildGoModule {
   ldflags = [
     "-s"
     "-w"
-    "-X go.ed.linuxfoundation.org/lfed/internal/build.Version=${version}"
+    "-X go.ed.linuxfoundation.org/lfed/internal/build.Version=${finalAttrs.version}"
   ];
 
+  # Unit tests run with -race in CI across the root and sdk/ modules.
   doCheck = false;
 
   nativeBuildInputs = [ installShellFiles makeBinaryWrapper ];
@@ -36,4 +37,4 @@ buildGoModule {
     platforms = lib.platforms.linux ++ lib.platforms.darwin;
     mainProgram = "lfed";
   };
-}
+})
