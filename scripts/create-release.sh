@@ -94,7 +94,9 @@ changelog() {
     fi
 
     git diff-index --quiet HEAD -- || die "the working tree has uncommitted changes"
-
+    if [ "$component" = cli ]; then
+        command -v nix >/dev/null 2>&1 || die "nix is required to refresh nix/vendor-hash"
+    fi
     local -a target=(--output "$changelog")
     [ ! -f "$changelog" ] || target=(--prepend "$changelog")
     git cliff --unreleased --tag "$next" "${paths[@]}" --tag-pattern "$tag_pattern" "${target[@]}"
@@ -150,7 +152,7 @@ vendor_hash() {
     local before got
     before=$(cat nix/vendor-hash)
     echo "$placeholder" > nix/vendor-hash
-    got=$(nix build --no-link .#lfed.goModules 2>&1 | sed -n 's/^ *got: *\(sha256-[A-Za-z0-9+/=]*\)$/\1/p' | head -n 1) || true
+    got=$(nix --extra-experimental-features "nix-command flakes" build --no-link .#lfed.goModules 2>&1 | sed -n 's/^ *got: *\(sha256-[A-Za-z0-9+/=]*\)$/\1/p' | head -n 1) || true
     if [ -z "$got" ]; then
         echo "$before" > nix/vendor-hash
         die "could not compute vendorHash; run: nix build .#lfed.goModules"
