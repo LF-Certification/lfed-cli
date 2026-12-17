@@ -11,7 +11,7 @@ import (
 
 const UsernameClaim = "http://lfx.dev/claims/username"
 
-const idTokenUsernameClaim = "https://sso.linuxfoundation.org/claims/username" // #nosec G101
+const idTokenUsernameClaim = "https://sso.linuxfoundation.org/claims/username" // #nosec G101 -- OIDC JWT claim URI, not a credential
 
 type Claims struct {
 	Username string

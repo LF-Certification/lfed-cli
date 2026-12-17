@@ -108,18 +108,18 @@ func (s *store) prepareStateDir() error {
 }
 
 func MkdirPrivate(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil { // #nosec G703
+	if err := os.MkdirAll(dir, 0o700); err != nil { // #nosec G703 -- creates the user-configured lfed state directory
 		return err
 	}
 	if runtime.GOOS == "windows" {
 		return nil
 	}
-	info, err := os.Stat(dir) // #nosec G703
+	info, err := os.Stat(dir) // #nosec G703 -- stats the user-configured lfed state directory
 	if err != nil {
 		return err
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return os.Chmod(dir, 0o700) // #nosec G302,G703
+		return os.Chmod(dir, 0o700) // #nosec G302,G703 -- tightens directory permissions to owner-only 0700
 	}
 	return nil
 }
@@ -222,7 +222,7 @@ func (s *store) Lock(ctx context.Context) (func(), error) {
 }
 
 func (s *store) saveKeyring(creds Credentials) error {
-	data, err := json.Marshal(creds) // #nosec G117
+	data, err := json.Marshal(creds) // #nosec G117 -- serializes credentials for storage in the system keychain
 	if err != nil {
 		return fmt.Errorf("credstore: marshal credentials: %w", err)
 	}
@@ -237,7 +237,7 @@ func (s *store) deleteKeyring() {
 }
 
 func (s *store) saveFile(creds Credentials) error {
-	data, err := json.MarshalIndent(creds, "", "  ") // #nosec G117
+	data, err := json.MarshalIndent(creds, "", "  ") // #nosec G117 -- serializes credentials for owner-only --insecure-storage file
 	if err != nil {
 		return fmt.Errorf("credstore: marshal credentials: %w", err)
 	}

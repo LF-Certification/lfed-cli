@@ -5,18 +5,15 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 
 	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	"go.ed.linuxfoundation.org/lfed/sdk/httpc"
-	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
 	"go.ed.linuxfoundation.org/lfed/sdk/plugin"
 	"go.ed.linuxfoundation.org/lfed/sdk/usage"
@@ -38,6 +35,11 @@ type confirmResult struct {
 	Confirmed bool `json:"confirmed"`
 }
 
+type promptResult struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
 type item struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -51,6 +53,7 @@ func main() {
 	root.AddCommand(
 		newEchoCmd(),
 		newConfirmCmd(),
+		newPromptCmd(),
 		newFailCmd(),
 		newFetchCmd(),
 	)
@@ -69,12 +72,11 @@ func newEchoCmd() *cobra.Command {
 			}
 			res := echoResult{Message: args[0], Source: "arg"}
 			if args[0] == "-" {
-				ios := iostreams.System()
-				line, err := bufio.NewReader(ios.In).ReadString('\n')
+				line, err := plugin.IOStreams(cmd).ReadLine()
 				if err != nil && !errors.Is(err, io.EOF) {
 					return err
 				}
-				res.Message = strings.TrimRight(line, "\r\n")
+				res.Message = line
 				res.Source = "stdin"
 			}
 			return output.PrintOne(p, res, []output.Column[echoResult]{
@@ -96,7 +98,7 @@ func newConfirmCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := plugin.Confirm(iostreams.System(), yes, "Proceed?"); err != nil {
+			if err := plugin.ConfirmCmd(cmd, yes, "Proceed?"); err != nil {
 				return err
 			}
 			return output.PrintOne(p, confirmResult{Confirmed: true}, []output.Column[confirmResult]{
@@ -105,6 +107,37 @@ func newConfirmCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the confirmation prompt.")
+	return cmd
+}
+
+func newPromptCmd() *cobra.Command {
+	var name string
+	var count int
+	var noInput bool
+	cmd := &cobra.Command{
+		Use:   "prompt",
+		Short: "Prompt for missing required flags via plugin.RequireFlags",
+		Args:  usage.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := plugin.Printer(cmd)
+			if err != nil {
+				return err
+			}
+			if err := plugin.RequireFlags(cmd,
+				plugin.RequiredFlag{Name: "name", Prompt: "Name"},
+				plugin.RequiredFlag{Name: "count", Prompt: "Count"},
+			); err != nil {
+				return err
+			}
+			return output.PrintOne(p, promptResult{Name: name, Count: count}, []output.Column[promptResult]{
+				{Header: "name", Value: func(r promptResult) string { return r.Name }},
+				{Header: "count", Value: func(r promptResult) string { return strconv.Itoa(r.Count) }},
+			})
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "Item name.")
+	cmd.Flags().IntVar(&count, "count", 0, "Item count.")
+	cmd.Flags().BoolVar(&noInput, "no-input", false, "Fail instead of prompting.")
 	return cmd
 }
 

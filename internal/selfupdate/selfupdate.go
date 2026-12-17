@@ -314,7 +314,7 @@ func replaceBinary(archive []byte, exe string) (err error) {
 	if err = extractBinary(archive, staged); err != nil {
 		return err
 	}
-	// #nosec G302
+	// #nosec G302 -- staged replacement lfed binary must be executable
 	if err = staged.Chmod(0o755); err != nil {
 		return err
 	}

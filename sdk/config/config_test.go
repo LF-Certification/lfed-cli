@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -60,5 +61,29 @@ func TestDebug(t *testing.T) {
 	t.Setenv("LFED_DEBUG", "1")
 	if !Debug() {
 		t.Fatal("debug off with var set")
+	}
+}
+
+func TestRuntimeContextAndEnv(t *testing.T) {
+	if _, ok := RuntimeFromContext(context.Background()); ok {
+		t.Fatal("unexpected runtime on empty context")
+	}
+	rt := Runtime{Verbose: true, Quiet: true, NoColor: true, JQ: ".id"}
+	if !rt.Debug() || rt.IsQuiet() || !rt.WantsJSON() {
+		t.Fatalf("unexpected helpers for %+v", rt)
+	}
+	ctx := WithRuntime(context.Background(), rt)
+	got, ok := RuntimeFromContext(ctx)
+	if !ok || got != rt {
+		t.Fatalf("got %+v (%v), want %+v", got, ok, rt)
+	}
+
+	t.Setenv("LFED_DEBUG", "")
+	t.Setenv("LFED_QUIET", "1")
+	t.Setenv("LFED_OUTPUT", "json")
+	t.Setenv("LFED_JQ", "")
+	envRT := RuntimeFromEnv()
+	if envRT.Debug() || !envRT.IsQuiet() || !envRT.WantsJSON() {
+		t.Fatalf("RuntimeFromEnv = %+v", envRT)
 	}
 }

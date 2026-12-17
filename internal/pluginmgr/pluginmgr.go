@@ -134,6 +134,7 @@ func Lookup(name string) (Installed, error) {
 
 func load(dir, name string) (Installed, error) {
 	pdir := filepath.Join(dir, name)
+	// #nosec G304 -- reads manifest.json from the validated plugin directory
 	data, err := os.ReadFile(filepath.Join(pdir, ManifestFile))
 	if err != nil {
 		return Installed{}, err

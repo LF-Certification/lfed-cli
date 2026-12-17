@@ -1,12 +1,68 @@
 package config
 
 import (
+	"context"
 	"os"
 	"strings"
 	"sync/atomic"
 
 	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
+
+// Runtime holds per-invocation CLI flags and environment defaults without
+// process-global mutable state. plugin.Prepare attaches it to the command
+// context so subcommands and SDK helpers (such as httpc) read invocation
+// settings safely across concurrent runs and tests.
+type Runtime struct {
+	Verbose bool
+	Quiet   bool
+	NoColor bool
+	JSON    bool
+	JQ      string
+}
+
+// Debug reports whether debug output on stderr is enabled.
+func (r Runtime) Debug() bool { return r.Verbose }
+
+// IsQuiet reports whether non-error stderr output should be suppressed.
+// Verbose overrides Quiet.
+func (r Runtime) IsQuiet() bool { return !r.Verbose && r.Quiet }
+
+// WantsJSON reports whether structured JSON output was requested via --json
+// or --jq.
+func (r Runtime) WantsJSON() bool { return r.JSON || r.JQ != "" }
+
+// RuntimeFromEnv constructs a Runtime from the lfed environment variables.
+func RuntimeFromEnv() Runtime {
+	verbose := os.Getenv("LFED_DEBUG") != ""
+	quiet := !verbose && os.Getenv("LFED_QUIET") != ""
+	_, noColor := os.LookupEnv("NO_COLOR")
+	jqExpr := os.Getenv("LFED_JQ")
+	jsonOut := strings.EqualFold(strings.TrimSpace(os.Getenv("LFED_OUTPUT")), "json") || jqExpr != ""
+	return Runtime{
+		Verbose: verbose,
+		Quiet:   quiet,
+		NoColor: noColor,
+		JSON:    jsonOut,
+		JQ:      jqExpr,
+	}
+}
+
+type runtimeKey struct{}
+
+// WithRuntime returns a child context carrying rt.
+func WithRuntime(ctx context.Context, rt Runtime) context.Context {
+	return context.WithValue(ctx, runtimeKey{}, rt)
+}
+
+// RuntimeFromContext returns the Runtime stored in ctx, if any.
+func RuntimeFromContext(ctx context.Context) (Runtime, bool) {
+	if ctx == nil {
+		return Runtime{}, false
+	}
+	rt, ok := ctx.Value(runtimeKey{}).(Runtime)
+	return rt, ok
+}
 
 func Context() (string, error) {
 	return require("LFED_CONTEXT")
@@ -22,21 +78,25 @@ func APIBaseURL() (string, error) {
 
 var verboseFlag, quietFlag atomic.Bool
 
-// SetFlags records the --verbose and --quiet flags of the plugin command
-// line. plugin.Serve calls it after cobra parses the flags, before the
-// command runs. Debug and Quiet called earlier see the environment only.
+// SetFlags records the --verbose and --quiet flags in process-global state.
+//
+// Deprecated: Use plugin.RuntimeFrom(cmd) or config.RuntimeFromContext(ctx)
+// instead. Process-global flag state leaks across tests and prevents parallel
+// execution.
 func SetFlags(verbose, quiet bool) {
 	verboseFlag.Store(verbose)
 	quietFlag.Store(quiet)
 }
 
-// Debug reports whether the plugin prints debug detail on stderr: the
-// user gave --verbose, or lfed set LFED_DEBUG.
+// Debug reports whether debug detail on stderr is enabled via the environment
+// (LFED_DEBUG) or legacy SetFlags. Prefer plugin.RuntimeFrom(cmd).Debug() or
+// config.RuntimeFromContext(ctx) for per-invocation --verbose flag state.
 func Debug() bool { return verboseFlag.Load() || os.Getenv("LFED_DEBUG") != "" }
 
-// Quiet reports whether the plugin prints errors only on stderr: the user
-// gave --quiet, or lfed set LFED_QUIET. Debug overrides it. A plugin MUST
-// NOT print a receipt, a hint or a progress line on stderr when it is true.
+// Quiet reports whether non-error stderr output is suppressed via the
+// environment (LFED_QUIET) or legacy SetFlags. Debug overrides it. Prefer
+// plugin.RuntimeFrom(cmd).IsQuiet() or config.RuntimeFromContext(ctx) for
+// per-invocation --quiet flag state.
 func Quiet() bool {
 	return !Debug() && (quietFlag.Load() || os.Getenv("LFED_QUIET") != "")
 }

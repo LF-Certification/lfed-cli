@@ -21,6 +21,7 @@ func Token(ctx context.Context) (string, error) {
 		exe = "lfed"
 	}
 	var stdout, stderr bytes.Buffer
+	// #nosec G204,G702 -- invokes the host lfed binary from LFED_REEXEC or PATH with fixed args
 	cmd := exec.CommandContext(ctx, exe, "auth", "token")
 	cmd.Stdin = nil
 	cmd.Stdout = &stdout

@@ -292,6 +292,7 @@ func loadCatalog(ctx context.Context, f *cmdutil.Factory, opts Options, alias st
 			}
 			p = filepath.Join(home, p[2:])
 		}
+		// #nosec G304 -- reads a user-configured local catalog file
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return nil, "", fmt.Errorf("read plugin catalog: %w", err)
@@ -388,6 +389,7 @@ func readCatalogCache(key string, layer ocispec.Descriptor) ([]byte, bool) {
 	if !ok {
 		return nil, false
 	}
+	// #nosec G304 -- reads cached catalog under user cache dir and verifies its SHA-256 digest
 	data, err := os.ReadFile(p)
 	if err != nil || int64(len(data)) != layer.Size || digest.FromBytes(data) != layer.Digest {
 		return nil, false

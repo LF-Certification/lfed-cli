@@ -1,10 +1,14 @@
 package iostreams
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"os"
 	"runtime"
+	"strings"
 	"sync/atomic"
 
 	"golang.org/x/term"
@@ -13,8 +17,10 @@ import (
 var noColor atomic.Bool
 
 // SetNoColor disables colour for every IOStreams of the process when off
-// is true. plugin.Serve calls it for the --no-color flag. It overrides
-// SetColorEnabled: the user asked for no colour.
+// is true.
+//
+// Deprecated: Use (*IOStreams).SetNoColor instead. Process-global colour
+// state leaks across tests and prevents parallel execution.
 func SetNoColor(off bool) { noColor.Store(off) }
 
 type IOStreams struct {
@@ -28,18 +34,45 @@ type IOStreams struct {
 
 	// color is nil until SetColorEnabled sets it. While it is nil, the
 	// environment and the terminal state of each stream decide.
-	color *bool
+	color   *bool
+	noColor bool
+
+	// inBuf is initialized lazily on the first ReadLine call so repeated reads
+	// share one buffer and never discard read-ahead bytes.
+	inBuf *bufio.Reader
 }
 
 func System() *IOStreams {
+	return FromStreams(os.Stdin, os.Stdout, os.Stderr)
+}
+
+// FromStreams builds an IOStreams over the given reader and writers, probing
+// each stream independently for terminal status.
+func FromStreams(in io.Reader, out, errOut io.Writer) *IOStreams {
 	return &IOStreams{
-		In:        os.Stdin,
-		Out:       os.Stdout,
-		ErrOut:    os.Stderr,
-		stdinTTY:  IsTerminal(os.Stdin),
-		stdoutTTY: IsTerminal(os.Stdout),
-		stderrTTY: IsTerminal(os.Stderr),
+		In:        in,
+		Out:       out,
+		ErrOut:    errOut,
+		stdinTTY:  IsTerminal(in),
+		stdoutTTY: IsTerminal(out),
+		stderrTTY: IsTerminal(errOut),
 	}
+}
+
+type contextKey struct{}
+
+// WithContext returns a child context carrying s.
+func WithContext(ctx context.Context, s *IOStreams) context.Context {
+	return context.WithValue(ctx, contextKey{}, s)
+}
+
+// FromContext returns the IOStreams stored in ctx, if any.
+func FromContext(ctx context.Context) (*IOStreams, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	s, ok := ctx.Value(contextKey{}).(*IOStreams)
+	return s, ok && s != nil
 }
 
 // Test returns streams over buffers. They are not terminals and take no
@@ -61,6 +94,37 @@ func (s *IOStreams) SetStdinTTY(v bool)  { s.stdinTTY = v }
 func (s *IOStreams) SetStdoutTTY(v bool) { s.stdoutTTY = v }
 func (s *IOStreams) SetStderrTTY(v bool) { s.stderrTTY = v }
 
+// CanPrompt reports whether the command may prompt interactively on ErrOut
+// and read answers from In. Both stdin and stderr must be terminals and CI
+// must be unset.
+func (s *IOStreams) CanPrompt() bool {
+	return s.stdinTTY && s.stderrTTY && os.Getenv("CI") == ""
+}
+
+// ReadLine reads one line from In using a buffered reader owned by s,
+// stripping a trailing \r\n or \n. Callers must not reassign In after the
+// first ReadLine call. A non-empty line terminated by EOF returns (line, nil);
+// an empty EOF returns ("", io.EOF).
+func (s *IOStreams) ReadLine() (string, error) {
+	if s.In == nil {
+		return "", io.EOF
+	}
+	if s.inBuf == nil {
+		s.inBuf = bufio.NewReader(s.In)
+	}
+	line, err := s.inBuf.ReadString('\n')
+	if errors.Is(err, io.EOF) {
+		if line == "" {
+			return "", io.EOF
+		}
+		return strings.TrimRight(line, "\r\n"), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
 // ColorEnabled reports whether text for Out takes colour. It reads the
 // environment at each call, so NO_COLOR set after System() applies.
 func (s *IOStreams) ColorEnabled() bool { return s.colorFor(s.stdoutTTY) }
@@ -69,7 +133,7 @@ func (s *IOStreams) ColorEnabled() bool { return s.colorFor(s.stdoutTTY) }
 func (s *IOStreams) ErrColorEnabled() bool { return s.colorFor(s.stderrTTY) }
 
 func (s *IOStreams) colorFor(tty bool) bool {
-	if noColor.Load() {
+	if s.noColor || noColor.Load() {
 		return false
 	}
 	if s.color != nil {
@@ -77,6 +141,10 @@ func (s *IOStreams) colorFor(tty bool) bool {
 	}
 	return envColorEnabled(tty)
 }
+
+// SetNoColor disables colour for this IOStreams instance when off is true.
+// It overrides SetColorEnabled, matching the --no-color flag.
+func (s *IOStreams) SetNoColor(off bool) { s.noColor = off }
 
 // SetColorEnabled sets colour for Out and ErrOut. It overrides the
 // environment and the terminal state.

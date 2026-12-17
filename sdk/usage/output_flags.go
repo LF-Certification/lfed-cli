@@ -66,7 +66,7 @@ func recoverOutputFlags(cmd *cobra.Command, args []string, err error) {
 			_, unknown := err.(*pflag.NotExistError)
 			mayHaveValue = unknown && !strings.Contains(arg, "=")
 			if missing, ok := err.(*pflag.ValueRequiredError); ok && len(args) > 0 {
-				setOutputFlag(missing.GetFlag(), args[0])
+				_ = setOutputFlag(missing.GetFlag(), args[0])
 				args = args[1:]
 			}
 		}

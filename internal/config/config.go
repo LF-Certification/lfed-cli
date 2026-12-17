@@ -65,6 +65,7 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	// #nosec G304 -- reads config.yaml from the lfed config directory
 	data, err := os.ReadFile(filepath.Join(dir, fileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return &Config{}, nil

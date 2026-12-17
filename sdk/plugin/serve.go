@@ -8,8 +8,6 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
-	"sync"
-	"sync/atomic"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -210,13 +208,101 @@ func newHelpCmd(root *cobra.Command) *cobra.Command {
 	}
 }
 
-var (
-	initOnce sync.Once
-	// current is the persistent flag set of the root that Prepare saw
-	// last. One cobra initializer reads it, so a test that calls Prepare
-	// for each case does not stack initializers.
-	current atomic.Pointer[pflag.FlagSet]
-)
+const runtimeBoundAnnotation = "lfed.runtime_bound"
+
+// RuntimeFrom resolves the per-invocation Runtime for cmd from its parsed
+// persistent flags, falling back to the lfed environment variables.
+func RuntimeFrom(cmd *cobra.Command) config.Runtime {
+	flags := pluginRoot(cmd).PersistentFlags()
+	verbose := verboseRequested(flags)
+	quiet := !verbose && quietRequested(flags)
+	noColor := noColorRequested(flags)
+	jqExpr := jqExpression(flags)
+	jsonOut := jsonRequested(flags) || jqExpr != ""
+	return config.Runtime{
+		Verbose: verbose,
+		Quiet:   quiet,
+		NoColor: noColor,
+		JSON:    jsonOut,
+		JQ:      jqExpr,
+	}
+}
+
+func quietRequested(flags *pflag.FlagSet) bool {
+	if f := flags.Lookup("quiet"); f != nil && f.Changed {
+		on, _ := flags.GetBool("quiet")
+		return on
+	}
+	return os.Getenv("LFED_QUIET") != ""
+}
+
+func noColorRequested(flags *pflag.FlagSet) bool {
+	if f := flags.Lookup("no-color"); f != nil && f.Changed {
+		on, _ := flags.GetBool("no-color")
+		return on
+	}
+	return false
+}
+
+// IOStreams returns the per-invocation IOStreams for cmd, reusing any
+// IOStreams attached to cmd.Context() and applying --no-color to that
+// instance without touching package-global state.
+func IOStreams(cmd *cobra.Command) *iostreams.IOStreams {
+	ios, ok := iostreams.FromContext(cmd.Context())
+	if !ok {
+		ios = iostreams.FromStreams(cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	}
+	if RuntimeFrom(cmd).NoColor {
+		ios.SetNoColor(true)
+	}
+	return ios
+}
+
+func bindRuntime(cmd *cobra.Command) {
+	rt := RuntimeFrom(cmd)
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx = config.WithRuntime(ctx, rt)
+	ios, ok := iostreams.FromContext(ctx)
+	if !ok {
+		ios = iostreams.FromStreams(cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	}
+	if rt.NoColor {
+		ios.SetNoColor(true)
+	}
+	ctx = iostreams.WithContext(ctx, ios)
+	cmd.SetContext(ctx)
+}
+
+func wrapPersistentPreRun(cmd *cobra.Command, always bool) {
+	if cmd.Annotations != nil && cmd.Annotations[runtimeBoundAnnotation] == "true" {
+		return
+	}
+	if always || cmd.PersistentPreRunE != nil || cmd.PersistentPreRun != nil {
+		prevE := cmd.PersistentPreRunE
+		prev := cmd.PersistentPreRun
+		cmd.PersistentPreRun = nil
+		cmd.PersistentPreRunE = func(c *cobra.Command, args []string) error {
+			bindRuntime(c)
+			if prevE != nil {
+				return prevE(c, args)
+			}
+			if prev != nil {
+				prev(c, args)
+			}
+			return nil
+		}
+		if cmd.Annotations == nil {
+			cmd.Annotations = map[string]string{}
+		}
+		cmd.Annotations[runtimeBoundAnnotation] = "true"
+	}
+	for _, child := range cmd.Commands() {
+		wrapPersistentPreRun(child, false)
+	}
+}
 
 // Prepare adds the flags and behaviour that every plugin shares with lfed.
 // Serve calls it. A test that runs the command tree itself MUST call it.
@@ -226,10 +312,10 @@ var (
 // own. lfed passes the values that the user gave before the plugin name in
 // LFED_OUTPUT, LFED_JQ, LFED_QUIET, LFED_DEBUG and NO_COLOR.
 //
-// --quiet, --verbose and --no-color take effect after cobra parses the
-// flags. Read config.Quiet, config.Debug and the colour of an IOStreams in
-// a Run function. A value that main reads before Serve sees the
-// environment only.
+// --quiet, --verbose, --no-color, --json and --jq are attached to the command
+// context as a per-invocation config.Runtime and *iostreams.IOStreams before
+// a command runs. Read them via plugin.RuntimeFrom(cmd), plugin.IOStreams(cmd),
+// config.RuntimeFromContext(ctx), or iostreams.FromContext(ctx).
 func Prepare(root *cobra.Command, m Manifest) {
 	root.SilenceUsage = true
 	root.SilenceErrors = true
@@ -252,17 +338,6 @@ func Prepare(root *cobra.Command, m Manifest) {
 	if pf.Lookup("no-color") == nil {
 		pf.Bool("no-color", false, "Disable colour.")
 	}
-	current.Store(pf)
-	initOnce.Do(func() {
-		cobra.OnInitialize(func() {
-			flags := current.Load()
-			verbose, _ := flags.GetBool("verbose")
-			quiet, _ := flags.GetBool("quiet")
-			noColor, _ := flags.GetBool("no-color")
-			config.SetFlags(verbose, quiet)
-			iostreams.SetNoColor(noColor)
-		})
-	})
 
 	// --help --json prints the command tree for a program. It comes from
 	// the same tree as the help text.
@@ -281,6 +356,7 @@ func Prepare(root *cobra.Command, m Manifest) {
 	})
 	root.SetHelpCommand(newHelpCmd(root))
 	root.AddCommand(newMetadataCmd(m))
+	wrapPersistentPreRun(root, true)
 	usage.Apply(root)
 }
 
