@@ -264,7 +264,7 @@ func openBrowser(uri string) error {
 		return err
 	}
 	if prog := os.Getenv("BROWSER"); prog != "" {
-		return exec.Command(prog, uri).Run() // #nosec G204
+		return exec.Command(prog, uri).Run() // #nosec G204,G702 -- launches user-selected BROWSER with a validated https verification URL
 	}
 	return browser.OpenURL(uri)
 }

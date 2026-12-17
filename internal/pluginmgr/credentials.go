@@ -40,8 +40,7 @@ func ClassicTokenFix(source CredentialSource, host string) string {
 // CredentialSource names the place that holds a registry credential.
 type CredentialSource string
 
-// The values name the sources. They are not credentials.
-// #nosec G101
+// #nosec G101 -- enum labels for credential sources, not hardcoded secrets
 const (
 	CredentialNone        CredentialSource = ""
 	CredentialDocker      CredentialSource = "docker-config"
@@ -119,6 +118,7 @@ func ghToken(ctx context.Context) string {
 	if err != nil {
 		return ""
 	}
+	// #nosec G204 -- invokes gh resolved via LookPath with fixed args
 	out, err := exec.CommandContext(ctx, gh, "auth", "token").Output()
 	if err != nil {
 		return ""

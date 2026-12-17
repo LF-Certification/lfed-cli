@@ -10,6 +10,7 @@ import (
 )
 
 func execPlugin(bin string, args, env []string) error {
+	// #nosec G204 -- executes an installed plugin binary
 	cmd := exec.Command(bin, args...)
 	cmd.Env = env
 	cmd.Stdin = os.Stdin

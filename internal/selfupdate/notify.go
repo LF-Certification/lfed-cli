@@ -33,6 +33,7 @@ func (c *Client) NewerRelease(ctx context.Context, running string) (string, erro
 		return "", err
 	}
 	stamp := filepath.Join(dir, "lfed", "update-check")
+	// #nosec G304 -- reads update-check timestamp under os.UserCacheDir
 	if data, err := os.ReadFile(stamp); err == nil {
 		last, err := time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
 		if err == nil && time.Since(last) < checkInterval {

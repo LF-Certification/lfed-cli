@@ -331,7 +331,7 @@ func extractBinary(r io.Reader, want, dst string) error {
 		if found || hdr.Typeflag != tar.TypeReg || path.Base(hdr.Name) != want {
 			continue
 		}
-		// #nosec G302
+		// #nosec G302,G304 -- staging path under plugin dir; extracted plugin binary must be executable
 		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 		if err != nil {
 			return err

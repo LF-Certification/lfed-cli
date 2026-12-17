@@ -33,7 +33,13 @@ lint:
 	test -z "$$(gofmt -l cmd internal sdk)" || { gofmt -l cmd internal sdk; exit 1; }
 	for m in $(MODULES); do (cd $$m && go vet ./...) || exit 1; done
 	for m in $(MODULES); do (cd $$m && go run $(STATICCHECK) ./...) || exit 1; done
-	for m in $(MODULES); do (cd $$m && go run $(GOSEC) -quiet -exclude-generated -exclude=G104,G204,G304,G702 ./...) || exit 1; done
+	for m in $(MODULES); do (cd $$m && go run $(GOSEC) -quiet -exclude-generated ./...) || exit 1; done
+	@bad="$$(grep -rnE '//[[:space:]]*(#nosec|nolint)([^[:alnum:]_]|$$)' --include='*.go' cmd internal sdk | grep -vE ' -- [[:alnum:]]' || true)"; \
+	if [ -n "$$bad" ]; then \
+		echo "bare linter suppression without '-- <reason>':" >&2; \
+		printf '%s\n' "$$bad" >&2; \
+		exit 1; \
+	fi
 	for m in $(MODULES); do (cd $$m && go run $(GOVULNCHECK) ./...) || exit 1; done
 
 sdk-apidiff:

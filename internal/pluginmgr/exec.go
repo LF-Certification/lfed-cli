@@ -114,6 +114,7 @@ func Complete(_ context.Context, f *cmdutil.Factory, name string, args []string)
 		return nil, cobra.ShellCompDirectiveError, err
 	}
 	var out bytes.Buffer
+	// #nosec G204 -- executes an installed plugin binary for shell completion
 	cmd := exec.Command(p.Binary, append([]string{cobra.ShellCompRequestCmd}, args...)...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout = &out

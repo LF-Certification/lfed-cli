@@ -135,7 +135,7 @@ func install(ctx context.Context, f *cmdutil.Factory, opts Options, fetch fetchF
 	if err != nil {
 		return Installed{}, err
 	}
-	// #nosec G301
+	// #nosec G301 -- plugin directory holds executables managed by the user
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Installed{}, fmt.Errorf("create plugin dir: %w", err)
 	}
@@ -176,7 +176,7 @@ func install(ctx context.Context, f *cmdutil.Factory, opts Options, fetch fetchF
 	if err := os.Rename(bin, filepath.Join(stage, BinaryName(m.Name))); err != nil {
 		return Installed{}, err
 	}
-	// #nosec G306
+	// #nosec G306 -- plugin manifest is non-sensitive metadata
 	if err := os.WriteFile(filepath.Join(stage, ManifestFile), manifest.Bytes(), 0o644); err != nil {
 		return Installed{}, fmt.Errorf("write manifest: %w", err)
 	}
@@ -348,18 +348,19 @@ func validate(m sdkplugin.Manifest, running string, reserved []string) error {
 }
 
 func copyFile(src, dst string) error {
+	// #nosec G304 -- copies a user-supplied local plugin binary into staging
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	// #nosec G302
+	// #nosec G302,G304 -- staging path under plugin dir; installed binary must be executable
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
+		_ = out.Close()
 		return fmt.Errorf("copy %s: %w", src, err)
 	}
 	return out.Close()
