@@ -1,14 +1,18 @@
 package httpc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
+	"go.ed.linuxfoundation.org/lfed/sdk/config"
+	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 )
 
 func mustNew(t *testing.T, baseURL string, opts ...Option) *Client {
@@ -171,6 +175,121 @@ func TestNewBaseURLValidation(t *testing.T) {
 		if _, err := New(bad, "tok"); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+func TestEmptyTokenOmitsAuthorizationHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("unexpected Authorization header: %q", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(context.Background(), http.MethodGet, "/public", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResponseBodyCap(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			_, _ = w.Write([]byte(`{"ok":true}`)) // 11 bytes
+		case "/big":
+			_, _ = w.Write([]byte(strings.Repeat("x", 64)))
+		}
+	}))
+	defer srv.Close()
+
+	c := mustNew(t, srv.URL, WithMaxResponseBytes(11))
+	var out map[string]bool
+	if err := c.Do(context.Background(), http.MethodGet, "/ok", nil, &out); err != nil || !out["ok"] {
+		t.Fatalf("at limit: out=%v err=%v", out, err)
+	}
+	err := c.Do(context.Background(), http.MethodGet, "/big", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "exceeds 11 bytes") {
+		t.Fatalf("over limit: got %v, want size cap error", err)
+	}
+}
+
+func TestHTTPErrorSanitizesControlCharsAndTruncates(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"ansi raw", "\x1b[31mboom\x1b[0m\r\nline2", "boom  line2"},
+		{"osc raw", "\x1b]52;c;c2VjcmV0\x07denied", "denied"},
+		{"ansi json detail", `{"detail":"\u001b[1mforbidden\u001b[0m"}`, "forbidden"},
+		{"utf8 preserved", `{"detail":"café ✓"}`, "café ✓"},
+		{"only controls falls back", "\x1b[31m\x00\x07", "Bad Gateway"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			err := mustNew(t, srv.URL).Do(context.Background(), http.MethodGet, "/x", nil, nil)
+			var httpErr *HTTPError
+			if !errors.As(err, &httpErr) || httpErr.Message != tc.want {
+				t.Fatalf("got %q, want %q (err=%v)", httpErr.Message, tc.want, err)
+			}
+		})
+	}
+
+	t.Run("long raw body truncated", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(strings.Repeat("a", maxErrorMessageBytes+500)))
+		}))
+		defer srv.Close()
+		err := mustNew(t, srv.URL).Do(context.Background(), http.MethodGet, "/x", nil, nil)
+		var httpErr *HTTPError
+		if !errors.As(err, &httpErr) || !strings.HasSuffix(httpErr.Message, "...") || len(httpErr.Message) != maxErrorMessageBytes+3 {
+			t.Fatalf("got len=%d msg=%q", len(httpErr.Message), httpErr.Message)
+		}
+	})
+}
+
+func TestDebugWriterAndContextRouting(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	ctx := config.WithRuntime(context.Background(), config.Runtime{Verbose: true})
+	c := mustNew(t, srv.URL, WithDebugWriter(&buf))
+	if err := c.Do(ctx, http.MethodGet, "/x", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "lfed-plugin: debug: GET ") || !strings.Contains(buf.String(), "-> 204") {
+		t.Fatalf("debug output = %q", buf.String())
+	}
+
+	ios, _, _, errOut := iostreams.Test()
+	ctxWithIO := iostreams.WithContext(ctx, ios)
+	if err := mustNew(t, srv.URL).Do(ctxWithIO, http.MethodGet, "/y", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "-> 204") {
+		t.Fatalf("context IOStreams debug output = %q", errOut.String())
+	}
+
+	var quietBuf bytes.Buffer
+	quietCtx := config.WithRuntime(context.Background(), config.Runtime{Verbose: false})
+	if err := mustNew(t, srv.URL, WithDebugWriter(&quietBuf)).Do(quietCtx, http.MethodGet, "/z", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if quietBuf.Len() != 0 {
+		t.Fatalf("unexpected debug output when verbose=false: %q", quietBuf.String())
 	}
 }
 

@@ -5,10 +5,11 @@ package httpc
 
 import (
 	"bytes"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 )
@@ -31,6 +32,7 @@ func FuzzMessage(f *testing.F) {
 		{http.StatusUnauthorized, []byte(``)},
 		{http.StatusUnauthorized, []byte("   \r\n\t  ")},
 		{http.StatusBadGateway, []byte("Bad Gateway\n")},
+		{http.StatusBadGateway, []byte("\x1b[31mred\x1b[0m \x1b]52;c;ZGF0YQ==\x07ok")},
 		{http.StatusForbidden, []byte(`{truncated`)},
 		{0, []byte{0xff, 0xfe, 0x00}},
 		{-1, []byte(`{"DETAIL":"uppercase"}`)},
@@ -55,11 +57,15 @@ func FuzzMessage(f *testing.F) {
 			}
 		}
 
-		// Non-JSON non-empty bodies return trimmed text verbatim.
-		if !json.Valid(raw) {
-			if trimmed := strings.TrimSpace(string(raw)); trimmed != "" && got != trimmed {
-				t.Fatalf("non-JSON body %q: got %q, want %q", raw, got, trimmed)
-			}
+		// Output must be terminal-safe valid UTF-8 with bounded length.
+		if !utf8.ValidString(got) {
+			t.Fatalf("message(%d, %q) returned invalid UTF-8: %q", status, raw, got)
+		}
+		if strings.ContainsFunc(got, unicode.IsControl) {
+			t.Fatalf("message(%d, %q) leaked control characters: %q", status, raw, got)
+		}
+		if maxLen := maxErrorMessageBytes + len("..."); len(got) > maxLen && got != http.StatusText(status) {
+			t.Fatalf("message(%d, %q) exceeded max length: %d > %d", status, raw, len(got), maxLen)
 		}
 
 		// HTTPError methods must respect the status mapping contract for every status.
