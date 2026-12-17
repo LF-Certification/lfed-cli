@@ -49,6 +49,7 @@ lfed update
 
 In a terminal, `lfed` checks for a newer release at most once in 24 hours and prints a notice on stderr.
 The check waits at most 2 seconds. `LFED_NO_UPDATE_NOTIFIER=1` or `CI` disables it.
+`LFED_NO_SELF_UPDATE=1` disables the check and `lfed update`.
 Help, shell completion and `lfed auth status` skip the check.
 
 ## Uninstall
@@ -69,7 +70,6 @@ lfed auth login
 lfed plugin search monkey
 lfed plugin install monkeysay
 lfed plugin info monkeysay
-`LFED_NO_SELF_UPDATE=1` disables the check and `lfed update`.
 lfed monkeysay hello
 lfed help plugins
 ```
@@ -135,6 +135,7 @@ A push to `main` that changes `catalog/` runs `catalog-publish.yml`, which publi
 ```sh
 make build
 make lint test tidy-check
+make sdk-apidiff   # run when changing sdk/
 make install-local
 ```
 
@@ -144,6 +145,16 @@ make install-local
    For `cli`, the commit also refreshes `nix/vendor-hash`. This needs `nix` on `PATH`.
 2. Run `scripts/create-release.sh tag cli|sdk` on the merged commit.
 3. Push the tag. A `vX.Y.Z` tag runs `release.yml`, which also moves the `nix-release` branch to the tag commit. An `sdk/vX.Y.Z` tag publishes the SDK through the Go proxy.
+
+### SDK compatibility (`make sdk-apidiff`)
+
+`scripts/create-release.sh` picks the next version from Conventional Commits with `git-cliff`. It does not inspect Go types.
+`make sdk-apidiff` inspects exported Go symbols under `sdk/` for breaking changes.
+
+While the SDK is `v0.x`, `make sdk-apidiff` and PR CI diff against `origin/main` so an intentional pre-1.0 breaking change does not block unrelated PRs before the next tag.
+To check all changes since a released tag before cutting a release, run `SDK_BASE_REF=sdk/v0.2.0 make sdk-apidiff`.
+Once `sdk/v1.0.0` ships, Go modules forbid breaking changes on the `go.ed.linuxfoundation.org/lfed/sdk` import path. A breaking `v2` requires a `/v2` module path in `sdk/go.mod`.
+Before cutting `sdk/v1.0.0`, switch `Makefile` and `.github/workflows/pr.yml` to diff against the latest `sdk/v1.*` tag so breaking changes cannot land on `main`.
 
 ## License
 
