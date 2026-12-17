@@ -26,18 +26,82 @@ const DefaultMaxResponseBytes int64 = 10 << 20
 
 const maxErrorMessageBytes = 1024
 
+// TransportError reports a network or transport failure before an HTTP
+// response was received. Error returns a concise lead sentence naming the
+// target origin (scheme://host); Unwrap exposes the underlying error
+// (typically *url.Error) for errors.As and errors.Is.
+type TransportError struct {
+	Target string
+	Err    error
+}
+
+func (e *TransportError) Error() string {
+	base := "could not reach API"
+	if e.Target != "" {
+		base = fmt.Sprintf("could not reach API at %s", e.Target)
+	}
+	if reason := transportReason(e.Err); reason != "" {
+		return fmt.Sprintf("%s (%s)", base, reason)
+	}
+	return base
+}
+
+func (e *TransportError) Unwrap() error {
+	return e.Err
+}
+
+func transportReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timed out"
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Timeout() {
+		return "timed out"
+	}
+	return ""
+}
+
 type HTTPError struct {
 	StatusCode int
 	Message    string
+	// Path is the request path (without query string) when returned by Client.Do.
+	Path string
+	// Gateway reports whether an API gateway rejected an unrouted 404 rather
+	// than a backend service reporting a missing resource.
+	Gateway bool
 }
 
 func (e *HTTPError) Error() string {
+	if e.IsGatewayNotFound() {
+		if e.Path != "" {
+			return fmt.Sprintf("HTTP %d: API route %s not found", e.StatusCode, e.Path)
+		}
+		return fmt.Sprintf("HTTP %d: API route not found", e.StatusCode)
+	}
 	return fmt.Sprintf("HTTP %d: %s", e.StatusCode, e.Message)
 }
 
 func (e *HTTPError) Is(target error) bool {
 	var t *HTTPError
-	return errors.As(target, &t) && t.StatusCode == e.StatusCode
+	if !errors.As(target, &t) || t.StatusCode != e.StatusCode {
+		return false
+	}
+	if e.StatusCode == http.StatusNotFound {
+		return t.IsGatewayNotFound() == e.IsGatewayNotFound()
+	}
+	return true
+}
+
+// IsGatewayNotFound reports whether a 404 response came from an API gateway
+// rejecting an unrouted path rather than from a backend service.
+func (e *HTTPError) IsGatewayNotFound() bool {
+	return e.StatusCode == http.StatusNotFound && e.Gateway
 }
 
 // ErrorCode maps the status to the shared exit codes: 401 and 403 exit 3,
@@ -70,8 +134,13 @@ func (e *HTTPError) IsRetryable() bool {
 var (
 	ErrUnauthorized = &HTTPError{StatusCode: http.StatusUnauthorized}
 	ErrForbidden    = &HTTPError{StatusCode: http.StatusForbidden}
-	ErrNotFound     = &HTTPError{StatusCode: http.StatusNotFound}
-	ErrConflict     = &HTTPError{StatusCode: http.StatusConflict}
+	// ErrNotFound matches backend/service 404 responses. Use ErrGatewayNotFound
+	// or (*HTTPError).IsGatewayNotFound to match unrouted API gateway 404s.
+	ErrNotFound = &HTTPError{StatusCode: http.StatusNotFound}
+	// ErrGatewayNotFound matches 404 responses returned by an API gateway for
+	// an unrouted path rather than by a backend service.
+	ErrGatewayNotFound = &HTTPError{StatusCode: http.StatusNotFound, Gateway: true}
+	ErrConflict        = &HTTPError{StatusCode: http.StatusConflict}
 )
 
 type Client struct {
@@ -180,7 +249,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 	resp, err := c.http.Do(req)
 	if err != nil {
 		c.debugf(ctx, "%s %s: %v", method, req.URL, err)
-		return err
+		return wrapTransportError(req.URL, err)
 	}
 	defer resp.Body.Close()
 	limit := c.maxResponseBytes
@@ -196,7 +265,17 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 		return fmt.Errorf("read response: body exceeds %d bytes", limit)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &HTTPError{StatusCode: resp.StatusCode, Message: message(resp.StatusCode, raw)}
+		msg, gateway := parseErrorResponse(resp.StatusCode, resp.Header, raw)
+		reqPath := req.URL.Path
+		if resp.Request != nil && resp.Request.URL != nil {
+			reqPath = resp.Request.URL.Path
+		}
+		return &HTTPError{
+			StatusCode: resp.StatusCode,
+			Message:    msg,
+			Path:       sanitizeMessage(reqPath),
+			Gateway:    gateway,
+		}
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent || len(raw) == 0 {
 		return nil
@@ -207,24 +286,80 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 	return nil
 }
 
-func message(status int, raw []byte) string {
-	var envelope struct {
-		Detail json.RawMessage `json:"detail"`
+func wrapTransportError(reqURL *url.URL, err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
 	}
-	if err := json.Unmarshal(raw, &envelope); err == nil && len(envelope.Detail) > 0 {
-		var s string
-		if json.Unmarshal(envelope.Detail, &s) == nil {
-			if msg := sanitizeMessage(s); msg != "" {
-				return msg
-			}
-		} else if msg := sanitizeMessage(string(envelope.Detail)); msg != "" {
-			return msg
+	return &TransportError{
+		Target: targetOrigin(urlErr.URL, reqURL),
+		Err:    err,
+	}
+}
+
+func targetOrigin(rawURL string, fallback *url.URL) string {
+	if rawURL != "" {
+		if u, err := url.Parse(rawURL); err == nil && u.Scheme != "" && u.Host != "" {
+			return sanitizeMessage(u.Scheme + "://" + u.Host)
 		}
 	}
-	if msg := sanitizeMessage(string(raw)); msg != "" {
-		return msg
+	if fallback != nil && fallback.Scheme != "" && fallback.Host != "" {
+		return sanitizeMessage(fallback.Scheme + "://" + fallback.Host)
 	}
-	return http.StatusText(status)
+	return ""
+}
+
+func parseErrorResponse(status int, header http.Header, raw []byte) (string, bool) {
+	var envelope struct {
+		Detail  json.RawMessage `json:"detail"`
+		Message json.RawMessage `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err == nil {
+		if len(envelope.Detail) > 0 {
+			var s string
+			if json.Unmarshal(envelope.Detail, &s) == nil {
+				if msg := sanitizeMessage(s); msg != "" {
+					return msg, false
+				}
+			} else if msg := sanitizeMessage(string(envelope.Detail)); msg != "" {
+				return msg, false
+			}
+		}
+		if len(envelope.Message) > 0 {
+			var s string
+			if json.Unmarshal(envelope.Message, &s) == nil {
+				if msg := sanitizeMessage(s); msg != "" {
+					return msg, status == http.StatusNotFound && isGatewayNotFoundMessage(msg)
+				}
+			}
+		}
+	}
+	gateway := status == http.StatusNotFound && isGatewayNotFoundHeader(header)
+	if msg := sanitizeMessage(string(raw)); msg != "" {
+		return msg, gateway
+	}
+	return http.StatusText(status), gateway
+}
+
+func isGatewayNotFoundMessage(msg string) bool {
+	switch strings.ToLower(strings.TrimSpace(msg)) {
+	case "not found", "route not found", "no route matched with those values":
+		return true
+	default:
+		return false
+	}
+}
+
+func isGatewayNotFoundHeader(h http.Header) bool {
+	if h == nil {
+		return false
+	}
+	errType := strings.TrimSpace(h.Get("X-Amzn-Errortype"))
+	if errType == "" {
+		return false
+	}
+	prefix, _, _ := strings.Cut(errType, ":")
+	return strings.EqualFold(strings.TrimSpace(prefix), "NotFoundException")
 }
 
 // sanitizeMessage strips ANSI escape sequences and control characters from a
