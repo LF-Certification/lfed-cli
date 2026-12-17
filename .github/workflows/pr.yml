@@ -21,7 +21,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Check VERSION
+        if: runner.os == 'Linux'
+        run: scripts/create-release.sh check cli
 
       - name: Install devbox
         uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
@@ -39,9 +44,19 @@ jobs:
           key: lfed-go-${{ runner.os }}-${{ hashFiles('go.sum', 'sdk/go.sum') }}
           restore-keys: lfed-go-${{ runner.os }}-
 
+      - name: Repo hygiene and schema checks
+        if: runner.os == 'Linux'
+        run: devbox run -- pre-commit run --all-files --hook-stage pre-commit --show-diff-on-failure
+
       - name: Lint
         if: runner.os == 'Linux'
         run: devbox run -- make lint
+
+      - name: SDK API compatibility
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        env:
+          SDK_BASE_REF: origin/${{ github.base_ref }}
+        run: devbox run -- make sdk-apidiff
 
       - name: Tidy check
         run: devbox run -- make tidy-check
@@ -62,3 +77,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: devbox run -- make build catalog-verify
+
+      - name: Check the Nix flake
+        if: runner.os == 'Linux'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- flake.nix flake.lock nix VERSION; then
+            echo "no change to the Nix files or VERSION; skipping"
+            exit 0
+          fi
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix flake check --print-build-logs

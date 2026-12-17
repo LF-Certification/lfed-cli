@@ -74,7 +74,7 @@ This document defines CLI design rules for `lfed`, its plugin SDK (`sdk/`), and 
 ## Errors, exit codes, and compatibility
 
 - Lead errors with one clear sentence on stderr. When a command fixes the failure, print a second `run: <command>` line. Put internal details behind `--verbose` (cli.style #43, #45).
-- Under `--json`, print one JSON error line on stderr: `{"error":{"code":"...","message":"...","run":"..."}}` (cli.style #46).
+- Under `--json`, print one JSON error line on stderr: `{"error":{"code":"...","exit_code":3,"message":"...","run":"...","retryable":false}}` (cli.style #46).
 - Return shared exit codes from `sdk/clierr` and never renumber them (cli.style #44):
 
 | Exit | Code | Meaning |

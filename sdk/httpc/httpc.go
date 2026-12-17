@@ -54,6 +54,11 @@ func (e *HTTPError) FixCommand() string {
 	return ""
 }
 
+// IsRetryable reports whether a 5xx or 429 response may succeed on retry.
+func (e *HTTPError) IsRetryable() bool {
+	return e.StatusCode >= 500 || e.StatusCode == http.StatusTooManyRequests
+}
+
 var (
 	ErrUnauthorized = &HTTPError{StatusCode: http.StatusUnauthorized}
 	ErrForbidden    = &HTTPError{StatusCode: http.StatusForbidden}

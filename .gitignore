@@ -2,3 +2,5 @@ bin/
 dist/
 catalog/catalog.json
 .verify-evidence/
+result
+result-*

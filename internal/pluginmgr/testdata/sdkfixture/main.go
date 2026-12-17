@@ -1,0 +1,146 @@
+// lfed-sdkfixture is a test plugin built by .agents/skills/verify/lfed-verify
+// to test the plugin SDK packages end-to-end against a real binary, separate
+// from helloplugin which tests how lfed dispatches plugins and handles processes.
+
+package main
+
+import (
+	"bufio"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
+	"go.ed.linuxfoundation.org/lfed/sdk/httpc"
+	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
+	"go.ed.linuxfoundation.org/lfed/sdk/output"
+	"go.ed.linuxfoundation.org/lfed/sdk/plugin"
+	"go.ed.linuxfoundation.org/lfed/sdk/usage"
+)
+
+var manifest = plugin.Manifest{
+	Name:         "sdkfixture",
+	Version:      "0.0.1",
+	Summary:      "SDK fixture plugin for verification",
+	RequiresLfed: ">=0.1.0 <1",
+}
+
+type echoResult struct {
+	Message string `json:"message"`
+	Source  string `json:"source"`
+}
+
+type confirmResult struct {
+	Confirmed bool `json:"confirmed"`
+}
+
+type item struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func main() {
+	root := &cobra.Command{
+		Use:   "lfed-sdkfixture",
+		Short: "Exercise lfed SDK primitives",
+	}
+	root.AddCommand(
+		newEchoCmd(),
+		newConfirmCmd(),
+		newFailCmd(),
+		newFetchCmd(),
+	)
+	plugin.Serve(root, manifest)
+}
+
+func newEchoCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "echo <text|->",
+		Short: "Print an argument or a line read from stdin",
+		Args:  usage.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := plugin.Printer(cmd)
+			if err != nil {
+				return err
+			}
+			res := echoResult{Message: args[0], Source: "arg"}
+			if args[0] == "-" {
+				ios := iostreams.System()
+				line, err := bufio.NewReader(ios.In).ReadString('\n')
+				if err != nil && !errors.Is(err, io.EOF) {
+					return err
+				}
+				res.Message = strings.TrimRight(line, "\r\n")
+				res.Source = "stdin"
+			}
+			return output.PrintOne(p, res, []output.Column[echoResult]{
+				{Header: "message", Value: func(r echoResult) string { return r.Message }},
+				{Header: "source", Value: func(r echoResult) string { return r.Source }},
+			})
+		},
+	}
+}
+
+func newConfirmCmd() *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "confirm",
+		Short: "Prompt for confirmation via plugin.Confirm",
+		Args:  usage.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := plugin.Printer(cmd)
+			if err != nil {
+				return err
+			}
+			if err := plugin.Confirm(iostreams.System(), yes, "Proceed?"); err != nil {
+				return err
+			}
+			return output.PrintOne(p, confirmResult{Confirmed: true}, []output.Column[confirmResult]{
+				{Header: "confirmed", Value: func(r confirmResult) string { return strconv.FormatBool(r.Confirmed) }},
+			})
+		},
+	}
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the confirmation prompt.")
+	return cmd
+}
+
+func newFailCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "fail",
+		Short: "Return a structured NOT_FOUND error with a fix command",
+		Args:  usage.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return clierr.New(clierr.NotFound, "item not found").WithRun("lfed sdkfixture echo ok")
+		},
+	}
+}
+
+func newFetchCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "fetch <url>",
+		Short: "Fetch /items from a base URL via sdk/httpc",
+		Args:  usage.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := plugin.Printer(cmd)
+			if err != nil {
+				return err
+			}
+			c, err := httpc.New(args[0], "test-token", httpc.WithUserAgent("sdkfixture"))
+			if err != nil {
+				return err
+			}
+			var items []item
+			if err := c.Do(cmd.Context(), http.MethodGet, "/items", nil, &items); err != nil {
+				return err
+			}
+			return output.Print(p, items, []output.Column[item]{
+				{Header: "id", Value: func(it item) string { return it.ID }},
+				{Header: "name", Value: func(it item) string { return it.Name }},
+			})
+		},
+	}
+}
