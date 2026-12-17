@@ -21,6 +21,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Check VERSION
@@ -43,9 +44,19 @@ jobs:
           key: lfed-go-${{ runner.os }}-${{ hashFiles('go.sum', 'sdk/go.sum') }}
           restore-keys: lfed-go-${{ runner.os }}-
 
+      - name: Repo hygiene and schema checks
+        if: runner.os == 'Linux'
+        run: devbox run -- pre-commit run --all-files --hook-stage pre-commit --show-diff-on-failure
+
       - name: Lint
         if: runner.os == 'Linux'
         run: devbox run -- make lint
+
+      - name: SDK API compatibility
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        env:
+          SDK_BASE_REF: origin/${{ github.base_ref }}
+        run: devbox run -- make sdk-apidiff
 
       - name: Tidy check
         run: devbox run -- make tidy-check
