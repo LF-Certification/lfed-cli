@@ -5,7 +5,7 @@ An installed plugin becomes a top-level command: `lfed <name> [args]` runs the p
 ## Sub-features
 
 - `run-args` passes arguments through to the plugin.
-- `run-env` hands the plugin `LFED_*` variables, including the isolated plugin and config dirs.
+- `run-env` hands the plugin lfed's own `LFED_*` variables and passes inherited environment variables through.
 - `run-json` returns the plugin's arguments and environment as JSON.
 - `run-exit` propagates the plugin's exit code.
 - `run-unknown` errors for a name that is not installed.
@@ -22,8 +22,8 @@ Preconditions:
 - install-path has run on this run id, so `hello` is installed.
 
 - **run-args.** `lfed-verify run <id> run-args -- hello a b`. Exit `0`, empty stderr, last stdout line `args: a b`.
-- **run-env.** Same output. Stdout includes `LFED_PLUGIN_DIR=<scratch>/plugins` and `LFED_CONFIG_DIR=<scratch>/config`, proving the plugin saw the isolated dirs.
-- **run-json.** `lfed-verify run <id> run-json -- hello --json`. Exit `0`, stdout one object `{"args": [], "env": [...]}` whose `env` has `"LFED_PLUGIN_DIR=<scratch>/plugins"`.
+- **run-env.** Same output. Stdout includes lfed-injected variables (`LFED_CLI_VERSION=<version>`, `LFED_REEXEC=<repo>/bin/lfed`, and `LFED_OUTPUT=table`) plus inherited isolation variables from `lfed-verify` (`LFED_PLUGIN_DIR=<scratch>/plugins` and `LFED_CONFIG_DIR=<scratch>/config`).
+- **run-json.** `lfed-verify run <id> run-json -- hello --json`. Exit `0`, indented JSON object with `"args": []` and `"env"` containing `"LFED_REEXEC=<repo>/bin/lfed"` and `"LFED_PLUGIN_DIR=<scratch>/plugins"`.
 - **run-exit.** `lfed-verify run <id> run-exit -- hello fail`. Exit `3`, empty stdout and stderr.
 - **run-unknown.** `lfed-verify run <id> run-unknown -- nosuchplugin`. Exit `2`, empty stdout, stderr `lfed: unknown command "nosuchplugin" for "lfed"` then `run: lfed --help`.
 
