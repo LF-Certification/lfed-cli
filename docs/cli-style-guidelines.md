@@ -61,7 +61,7 @@ This document defines CLI design rules for `lfed`, its plugin SDK (`sdk/`), and 
 
 - Give every prompt, confirmation, and editor input a non-interactive flag equivalent so commands work in scripts, CI, and agents (cli.style #38).
 - Check TTY status independently for stdin, stdout, and stderr (cli.style #39).
-- When interactive, prompt only for missing required values. Without a TTY, fail immediately with exit code `2` and name the missing flag (cli.style #40).
+- When interactive, prompt only for missing required values. Without a TTY, fail immediately with exit code `2` and name the missing flag (cli.style #40; use `plugin.RequireFlags`).
 - Scale confirmation to recovery cost (cli.style #20):
   - Undoable changes run immediately.
   - Recoverable changes run by default and support `--dry-run`, showing the change diff rather than a summary (cli.style #18).

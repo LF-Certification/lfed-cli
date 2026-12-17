@@ -35,6 +35,11 @@ type confirmResult struct {
 	Confirmed bool `json:"confirmed"`
 }
 
+type promptResult struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
 type item struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -48,6 +53,7 @@ func main() {
 	root.AddCommand(
 		newEchoCmd(),
 		newConfirmCmd(),
+		newPromptCmd(),
 		newFailCmd(),
 		newFetchCmd(),
 	)
@@ -101,6 +107,37 @@ func newConfirmCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the confirmation prompt.")
+	return cmd
+}
+
+func newPromptCmd() *cobra.Command {
+	var name string
+	var count int
+	var noInput bool
+	cmd := &cobra.Command{
+		Use:   "prompt",
+		Short: "Prompt for missing required flags via plugin.RequireFlags",
+		Args:  usage.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := plugin.Printer(cmd)
+			if err != nil {
+				return err
+			}
+			if err := plugin.RequireFlags(cmd,
+				plugin.RequiredFlag{Name: "name", Prompt: "Name"},
+				plugin.RequiredFlag{Name: "count", Prompt: "Count"},
+			); err != nil {
+				return err
+			}
+			return output.PrintOne(p, promptResult{Name: name, Count: count}, []output.Column[promptResult]{
+				{Header: "name", Value: func(r promptResult) string { return r.Name }},
+				{Header: "count", Value: func(r promptResult) string { return strconv.Itoa(r.Count) }},
+			})
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "Item name.")
+	cmd.Flags().IntVar(&count, "count", 0, "Item count.")
+	cmd.Flags().BoolVar(&noInput, "no-input", false, "Fail instead of prompting.")
 	return cmd
 }
 
