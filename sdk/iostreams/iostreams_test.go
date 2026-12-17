@@ -1,6 +1,7 @@
 package iostreams
 
 import (
+	"context"
 	"os"
 	"runtime"
 	"testing"
@@ -106,5 +107,32 @@ func TestColorFollowsEachStreamAndTheEnvironment(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	if s.ErrColorScheme().Red("a") != "a" {
 		t.Fatal("NO_COLOR set after construction did not apply")
+	}
+}
+
+func TestInstanceSetNoColorIsIsolated(t *testing.T) {
+	t.Parallel()
+	a, _, _, _ := Test()
+	b, _, _, _ := Test()
+	a.SetColorEnabled(true)
+	b.SetColorEnabled(true)
+	a.SetNoColor(true)
+	if a.ColorEnabled() {
+		t.Fatal("instance SetNoColor(true) did not override SetColorEnabled(true)")
+	}
+	if !b.ColorEnabled() {
+		t.Fatal("instance SetNoColor(true) leaked to another IOStreams")
+	}
+}
+
+func TestContextRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, ok := FromContext(context.Background()); ok {
+		t.Fatal("unexpected IOStreams on empty context")
+	}
+	s, _, _, _ := Test()
+	got, ok := FromContext(WithContext(context.Background(), s))
+	if !ok || got != s {
+		t.Fatalf("got %v (%v), want %v", got, ok, s)
 	}
 }

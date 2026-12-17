@@ -2,6 +2,7 @@ package iostreams
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"runtime"
@@ -13,8 +14,10 @@ import (
 var noColor atomic.Bool
 
 // SetNoColor disables colour for every IOStreams of the process when off
-// is true. plugin.Serve calls it for the --no-color flag. It overrides
-// SetColorEnabled: the user asked for no colour.
+// is true.
+//
+// Deprecated: Use (*IOStreams).SetNoColor instead. Process-global colour
+// state leaks across tests and prevents parallel execution.
 func SetNoColor(off bool) { noColor.Store(off) }
 
 type IOStreams struct {
@@ -28,18 +31,41 @@ type IOStreams struct {
 
 	// color is nil until SetColorEnabled sets it. While it is nil, the
 	// environment and the terminal state of each stream decide.
-	color *bool
+	color   *bool
+	noColor bool
 }
 
 func System() *IOStreams {
+	return FromStreams(os.Stdin, os.Stdout, os.Stderr)
+}
+
+// FromStreams builds an IOStreams over the given reader and writers, probing
+// each stream independently for terminal status.
+func FromStreams(in io.Reader, out, errOut io.Writer) *IOStreams {
 	return &IOStreams{
-		In:        os.Stdin,
-		Out:       os.Stdout,
-		ErrOut:    os.Stderr,
-		stdinTTY:  IsTerminal(os.Stdin),
-		stdoutTTY: IsTerminal(os.Stdout),
-		stderrTTY: IsTerminal(os.Stderr),
+		In:        in,
+		Out:       out,
+		ErrOut:    errOut,
+		stdinTTY:  IsTerminal(in),
+		stdoutTTY: IsTerminal(out),
+		stderrTTY: IsTerminal(errOut),
 	}
+}
+
+type contextKey struct{}
+
+// WithContext returns a child context carrying s.
+func WithContext(ctx context.Context, s *IOStreams) context.Context {
+	return context.WithValue(ctx, contextKey{}, s)
+}
+
+// FromContext returns the IOStreams stored in ctx, if any.
+func FromContext(ctx context.Context) (*IOStreams, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	s, ok := ctx.Value(contextKey{}).(*IOStreams)
+	return s, ok && s != nil
 }
 
 // Test returns streams over buffers. They are not terminals and take no
@@ -69,7 +95,7 @@ func (s *IOStreams) ColorEnabled() bool { return s.colorFor(s.stdoutTTY) }
 func (s *IOStreams) ErrColorEnabled() bool { return s.colorFor(s.stderrTTY) }
 
 func (s *IOStreams) colorFor(tty bool) bool {
-	if noColor.Load() {
+	if s.noColor || noColor.Load() {
 		return false
 	}
 	if s.color != nil {
@@ -77,6 +103,10 @@ func (s *IOStreams) colorFor(tty bool) bool {
 	}
 	return envColorEnabled(tty)
 }
+
+// SetNoColor disables colour for this IOStreams instance when off is true.
+// It overrides SetColorEnabled, matching the --no-color flag.
+func (s *IOStreams) SetNoColor(off bool) { s.noColor = off }
 
 // SetColorEnabled sets colour for Out and ErrOut. It overrides the
 // environment and the terminal state.

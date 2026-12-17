@@ -217,13 +217,13 @@ func TestPrinterWritesToCommandOut(t *testing.T) {
 	}
 }
 
-// The flags reach code that holds no command: config.Quiet, config.Debug
-// and the colour of an IOStreams built before the flags were parsed.
-func TestQuietVerboseAndNoColorReachTheProcess(t *testing.T) {
+// The flags attach a per-invocation Runtime and IOStreams to the command
+// context without mutating package-global state.
+func TestQuietVerboseAndNoColorArePerInvocation(t *testing.T) {
 	t.Setenv("LFED_QUIET", "")
 	t.Setenv("LFED_DEBUG", "")
-	ios := &iostreams.IOStreams{}
-	ios.SetColorEnabled(true)
+	unrelated := &iostreams.IOStreams{}
+	unrelated.SetColorEnabled(true)
 	for _, tc := range []struct {
 		args                 string
 		quiet, debug, colour bool
@@ -236,19 +236,116 @@ func TestQuietVerboseAndNoColorReachTheProcess(t *testing.T) {
 		{"", false, false, true},
 	} {
 		var quiet, debug, colour bool
+		ios := &iostreams.IOStreams{}
+		ios.SetColorEnabled(true)
 		root := tree()
-		root.AddCommand(&cobra.Command{Use: "probe", RunE: func(*cobra.Command, []string) error {
-			quiet, debug, colour = config.Quiet(), config.Debug(), ios.ColorEnabled()
+		root.AddCommand(&cobra.Command{Use: "probe", RunE: func(cmd *cobra.Command, _ []string) error {
+			rt, ok := config.RuntimeFromContext(cmd.Context())
+			if !ok {
+				t.Fatal("Runtime missing from command context")
+			}
+			cmdIOS := IOStreams(cmd)
+			quiet, debug, colour = rt.IsQuiet(), rt.Debug(), cmdIOS.ColorEnabled()
 			return nil
 		}})
-		code := run(context.Background(), root, Manifest{Name: "demo"}, append([]string{"probe"}, strings.Fields(tc.args)...))
+		ctx := iostreams.WithContext(context.Background(), ios)
+		code := run(ctx, root, Manifest{Name: "demo"}, append([]string{"probe"}, strings.Fields(tc.args)...))
 		if code != 0 || quiet != tc.quiet || debug != tc.debug || colour != tc.colour {
 			t.Errorf("%q: exit %d quiet %v debug %v colour %v, want %v %v %v", tc.args, code, quiet, debug, colour, tc.quiet, tc.debug, tc.colour)
+		}
+		if !unrelated.ColorEnabled() {
+			t.Errorf("%q: --no-color leaked to unrelated IOStreams", tc.args)
+		}
+		if config.Debug() || config.Quiet() {
+			t.Errorf("%q: flags leaked into process-global config state", tc.args)
 		}
 	}
 	t.Setenv("LFED_QUIET", "1")
 	if !config.Quiet() {
 		t.Error("LFED_QUIET from lfed did not apply")
+	}
+}
+
+func TestParallelInvocationsDoNotLeakFlags(t *testing.T) {
+	cases := []struct {
+		name           string
+		args           []string
+		wantDebug      bool
+		wantQuiet      bool
+		wantNoColor    bool
+		wantStructured bool
+	}{
+		{"default", []string{"probe"}, false, false, false, false},
+		{"verbose", []string{"probe", "--verbose"}, true, false, false, false},
+		{"quiet", []string{"probe", "--quiet"}, false, true, false, false},
+		{"verbose-overrides-quiet", []string{"probe", "--quiet", "--verbose"}, true, false, false, false},
+		{"no-color", []string{"probe", "--no-color"}, false, false, true, false},
+		{"json", []string{"probe", "--json"}, false, false, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for range 20 {
+				ios := &iostreams.IOStreams{}
+				ios.SetColorEnabled(true)
+				var got config.Runtime
+				var gotColor bool
+				root := tree()
+				root.AddCommand(&cobra.Command{Use: "probe", RunE: func(cmd *cobra.Command, _ []string) error {
+					var ok bool
+					got, ok = config.RuntimeFromContext(cmd.Context())
+					if !ok {
+						t.Error("Runtime missing from context")
+					}
+					gotColor = IOStreams(cmd).ColorEnabled()
+					return nil
+				}})
+				ctx := iostreams.WithContext(context.Background(), ios)
+				if code := run(ctx, root, Manifest{Name: "demo"}, tc.args); code != 0 {
+					t.Fatalf("exit %d", code)
+				}
+				if got.Debug() != tc.wantDebug || got.IsQuiet() != tc.wantQuiet || got.NoColor != tc.wantNoColor || got.WantsJSON() != tc.wantStructured {
+					t.Fatalf("got runtime %+v, want debug=%v quiet=%v noColor=%v json=%v", got, tc.wantDebug, tc.wantQuiet, tc.wantNoColor, tc.wantStructured)
+				}
+				if gotColor == tc.wantNoColor {
+					t.Fatalf("ColorEnabled = %v, want %v", gotColor, !tc.wantNoColor)
+				}
+			}
+		})
+	}
+}
+
+func TestChildPersistentPreRunReceivesRuntime(t *testing.T) {
+	var seenRootPre, seenChildPre, seenRun bool
+	root := &cobra.Command{
+		Use: "lfed-demo",
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			rt, ok := config.RuntimeFromContext(cmd.Context())
+			seenRootPre = ok && rt.Debug()
+			return nil
+		},
+	}
+	root.AddCommand(
+		&cobra.Command{Use: "a", RunE: func(*cobra.Command, []string) error { return nil }},
+		&cobra.Command{
+			Use: "b",
+			PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+				rt, ok := config.RuntimeFromContext(cmd.Context())
+				seenChildPre = ok && rt.Debug()
+				return nil
+			},
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				rt, ok := config.RuntimeFromContext(cmd.Context())
+				seenRun = ok && rt.Debug()
+				return nil
+			},
+		},
+	)
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"a", "--verbose"}); code != 0 || !seenRootPre {
+		t.Fatalf("root pre-run: exit %d seen=%v", code, seenRootPre)
+	}
+	if code := run(context.Background(), root, Manifest{Name: "demo"}, []string{"b", "--verbose"}); code != 0 || !seenChildPre || !seenRun {
+		t.Fatalf("child pre-run: exit %d childPre=%v run=%v", code, seenChildPre, seenRun)
 	}
 }
 
