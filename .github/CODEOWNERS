@@ -18,5 +18,14 @@
 /devbox.lock                    @LF-Certification/platform-engineering
 /cliff.toml                     @LF-Certification/platform-engineering
 
+# Public SDK contract, lint/CI config, CLI style standard, and verification skill.
+/sdk/                           @LF-Certification/platform-engineering
+/Makefile                       @LF-Certification/platform-engineering
+/.pre-commit-config.yaml        @LF-Certification/platform-engineering
+/docs/                          @LF-Certification/platform-engineering
+/.agents/                       @LF-Certification/platform-engineering
+/.claude/                       @LF-Certification/platform-engineering
+/.pi/                           @LF-Certification/platform-engineering
+
 # Catalog entries: the plugin owner named in the entry maintains it.
 /catalog/plugins/               @LF-Certification/platform-engineering
