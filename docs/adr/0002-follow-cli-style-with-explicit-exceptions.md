@@ -1,6 +1,6 @@
 # ADR 0002: Follow cli.style as the primary CLI standard
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
