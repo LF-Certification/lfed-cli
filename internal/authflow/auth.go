@@ -1,7 +1,6 @@
 package authflow
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -69,7 +68,7 @@ func DeviceLogin(ctx context.Context, c contexts.Context, store credstore.Store,
 	if err != nil {
 		return "", fmt.Errorf("request device code: %w", err)
 	}
-	if err := printDeviceCodeInstructions(opts.IO, resp, opts.OpenBrowser && opts.IO.IsStdinTTY()); err != nil {
+	if err := printDeviceCodeInstructions(opts.IO, resp, opts.OpenBrowser && opts.IO.CanPrompt()); err != nil {
 		return "", fmt.Errorf("display login instructions: %w", err)
 	}
 	fmt.Fprintln(opts.IO.ErrOut, "Waiting for authentication...")
@@ -249,7 +248,7 @@ func printDeviceCodeInstructions(ios *iostreams.IOStreams, resp *oauth2.DeviceAu
 	if _, err := fmt.Fprintf(w, "Press Enter to open %s in your browser...", displayURI); err != nil {
 		return err
 	}
-	if _, err := bufio.NewReader(ios.In).ReadString('\n'); err != nil && !errors.Is(err, io.EOF) {
+	if _, err := ios.ReadLine(); err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("wait for Enter: %w", err)
 	}
 	if err := openBrowser(verificationURI); err != nil {

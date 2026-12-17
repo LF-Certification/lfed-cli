@@ -5,18 +5,15 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 
 	"go.ed.linuxfoundation.org/lfed/sdk/clierr"
 	"go.ed.linuxfoundation.org/lfed/sdk/httpc"
-	"go.ed.linuxfoundation.org/lfed/sdk/iostreams"
 	"go.ed.linuxfoundation.org/lfed/sdk/output"
 	"go.ed.linuxfoundation.org/lfed/sdk/plugin"
 	"go.ed.linuxfoundation.org/lfed/sdk/usage"
@@ -69,12 +66,11 @@ func newEchoCmd() *cobra.Command {
 			}
 			res := echoResult{Message: args[0], Source: "arg"}
 			if args[0] == "-" {
-				ios := iostreams.System()
-				line, err := bufio.NewReader(ios.In).ReadString('\n')
+				line, err := plugin.IOStreams(cmd).ReadLine()
 				if err != nil && !errors.Is(err, io.EOF) {
 					return err
 				}
-				res.Message = strings.TrimRight(line, "\r\n")
+				res.Message = line
 				res.Source = "stdin"
 			}
 			return output.PrintOne(p, res, []output.Column[echoResult]{
@@ -96,7 +92,7 @@ func newConfirmCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := plugin.Confirm(iostreams.System(), yes, "Proceed?"); err != nil {
+			if err := plugin.ConfirmCmd(cmd, yes, "Proceed?"); err != nil {
 				return err
 			}
 			return output.PrintOne(p, confirmResult{Confirmed: true}, []output.Column[confirmResult]{

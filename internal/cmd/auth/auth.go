@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -63,7 +62,7 @@ func newLoginCmd(f *cmdutil.Factory) *cobra.Command {
 			}
 			result := loginResult{Context: string(c.Name), Outcome: "logged_in"}
 			if tokenStdin {
-				line, err := bufio.NewReader(f.IOStreams.In).ReadString('\n')
+				line, err := f.IOStreams.ReadLine()
 				if err != nil && !errors.Is(err, io.EOF) {
 					return fmt.Errorf("read refresh token from stdin: %w", err)
 				}

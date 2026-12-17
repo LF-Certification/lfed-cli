@@ -1,11 +1,14 @@
 package iostreams
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"runtime"
+	"strings"
 	"sync/atomic"
 
 	"golang.org/x/term"
@@ -33,6 +36,10 @@ type IOStreams struct {
 	// environment and the terminal state of each stream decide.
 	color   *bool
 	noColor bool
+
+	// inBuf is initialized lazily on the first ReadLine call so repeated reads
+	// share one buffer and never discard read-ahead bytes.
+	inBuf *bufio.Reader
 }
 
 func System() *IOStreams {
@@ -86,6 +93,37 @@ func (s *IOStreams) IsStderrTTY() bool { return s.stderrTTY }
 func (s *IOStreams) SetStdinTTY(v bool)  { s.stdinTTY = v }
 func (s *IOStreams) SetStdoutTTY(v bool) { s.stdoutTTY = v }
 func (s *IOStreams) SetStderrTTY(v bool) { s.stderrTTY = v }
+
+// CanPrompt reports whether the command may prompt interactively on ErrOut
+// and read answers from In. Both stdin and stderr must be terminals and CI
+// must be unset.
+func (s *IOStreams) CanPrompt() bool {
+	return s.stdinTTY && s.stderrTTY && os.Getenv("CI") == ""
+}
+
+// ReadLine reads one line from In using a buffered reader owned by s,
+// stripping a trailing \r\n or \n. Callers must not reassign In after the
+// first ReadLine call. A non-empty line terminated by EOF returns (line, nil);
+// an empty EOF returns ("", io.EOF).
+func (s *IOStreams) ReadLine() (string, error) {
+	if s.In == nil {
+		return "", io.EOF
+	}
+	if s.inBuf == nil {
+		s.inBuf = bufio.NewReader(s.In)
+	}
+	line, err := s.inBuf.ReadString('\n')
+	if errors.Is(err, io.EOF) {
+		if line == "" {
+			return "", io.EOF
+		}
+		return strings.TrimRight(line, "\r\n"), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
 
 // ColorEnabled reports whether text for Out takes colour. It reads the
 // environment at each call, so NO_COLOR set after System() applies.

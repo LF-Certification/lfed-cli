@@ -196,10 +196,12 @@ func TestDeviceLoginTTYWaitsForEnter(t *testing.T) {
 		"failed": {browser: filepath.Join(t.TempDir(), "missing"), want: "Failed opening a web browser at https://example.test/activate?user_code=ABCD-EFGH"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Setenv("CI", "")
 			t.Setenv("BROWSER", tc.browser)
 			_, c := newFakeAuth0(t, oauthOK(map[string]any{"access_token": "at", "refresh_token": "rt", "expires_in": 3600, "token_type": "Bearer"}))
 			ios, out := testIO()
 			ios.SetStdinTTY(true)
+			ios.SetStderrTTY(true)
 			ios.In = strings.NewReader("\n")
 			if _, err := DeviceLogin(context.Background(), c, newStore(t, t.TempDir()), LoginOptions{IO: ios, OpenBrowser: true}); err != nil {
 				t.Fatalf("DeviceLogin: %v", err)
@@ -212,9 +214,11 @@ func TestDeviceLoginTTYWaitsForEnter(t *testing.T) {
 }
 
 func TestDeviceLoginNoBrowserOnTTY(t *testing.T) {
+	t.Setenv("CI", "")
 	_, c := newFakeAuth0(t, oauthOK(map[string]any{"access_token": "at", "refresh_token": "rt", "expires_in": 3600, "token_type": "Bearer"}))
 	ios, out := testIO()
 	ios.SetStdinTTY(true)
+	ios.SetStderrTTY(true)
 	if _, err := DeviceLogin(context.Background(), c, newStore(t, t.TempDir()), LoginOptions{IO: ios, OpenBrowser: false, Insecure: true}); err != nil {
 		t.Fatalf("DeviceLogin: %v", err)
 	}
