@@ -28,16 +28,17 @@ type IOStreams struct {
 	Out    io.Writer
 	ErrOut io.Writer
 
-	stdinTTY  bool
-	stdoutTTY bool
-	stderrTTY bool
+	stdinTTY    bool
+	stdinTTYSet bool
+	stdoutTTY   bool
+	stderrTTY   bool
 
 	// color is nil until SetColorEnabled sets it. While it is nil, the
 	// environment and the terminal state of each stream decide.
 	color   *bool
 	noColor bool
 
-	// inBuf is initialized lazily on the first ReadLine call so repeated reads
+	// inBuf is initialized lazily on the first stdin read so repeated reads
 	// share one buffer and never discard read-ahead bytes.
 	inBuf *bufio.Reader
 }
@@ -50,12 +51,13 @@ func System() *IOStreams {
 // each stream independently for terminal status.
 func FromStreams(in io.Reader, out, errOut io.Writer) *IOStreams {
 	return &IOStreams{
-		In:        in,
-		Out:       out,
-		ErrOut:    errOut,
-		stdinTTY:  IsTerminal(in),
-		stdoutTTY: IsTerminal(out),
-		stderrTTY: IsTerminal(errOut),
+		In:          in,
+		Out:         out,
+		ErrOut:      errOut,
+		stdinTTY:    IsTerminal(in),
+		stdinTTYSet: true,
+		stdoutTTY:   IsTerminal(out),
+		stderrTTY:   IsTerminal(errOut),
 	}
 }
 
@@ -81,16 +83,24 @@ func Test() (*IOStreams, *bytes.Buffer, *bytes.Buffer, *bytes.Buffer) {
 	in := &bytes.Buffer{}
 	out := &bytes.Buffer{}
 	errOut := &bytes.Buffer{}
-	s := &IOStreams{In: in, Out: out, ErrOut: errOut}
+	s := &IOStreams{In: in, Out: out, ErrOut: errOut, stdinTTYSet: true}
 	s.SetColorEnabled(false)
 	return s, in, out, errOut
 }
 
-func (s *IOStreams) IsStdinTTY() bool  { return s.stdinTTY }
+func (s *IOStreams) IsStdinTTY() bool {
+	if s.stdinTTYSet || s.stdinTTY {
+		return s.stdinTTY
+	}
+	return IsTerminal(s.In)
+}
 func (s *IOStreams) IsStdoutTTY() bool { return s.stdoutTTY }
 func (s *IOStreams) IsStderrTTY() bool { return s.stderrTTY }
 
-func (s *IOStreams) SetStdinTTY(v bool)  { s.stdinTTY = v }
+func (s *IOStreams) SetStdinTTY(v bool) {
+	s.stdinTTY = v
+	s.stdinTTYSet = true
+}
 func (s *IOStreams) SetStdoutTTY(v bool) { s.stdoutTTY = v }
 func (s *IOStreams) SetStderrTTY(v bool) { s.stderrTTY = v }
 
@@ -98,21 +108,18 @@ func (s *IOStreams) SetStderrTTY(v bool) { s.stderrTTY = v }
 // and read answers from In. Both stdin and stderr must be terminals and CI
 // must be unset.
 func (s *IOStreams) CanPrompt() bool {
-	return s.stdinTTY && s.stderrTTY && os.Getenv("CI") == ""
+	return s.IsStdinTTY() && s.stderrTTY && os.Getenv("CI") == ""
 }
 
 // ReadLine reads one line from In using a buffered reader owned by s,
 // stripping a trailing \r\n or \n. Callers must not reassign In after the
-// first ReadLine call. A non-empty line terminated by EOF returns (line, nil);
-// an empty EOF returns ("", io.EOF).
+// first ReadLine, ReadArg, or ReadArgs call. A non-empty line terminated by
+// EOF returns (line, nil); an empty EOF returns ("", io.EOF).
 func (s *IOStreams) ReadLine() (string, error) {
 	if s.In == nil {
 		return "", io.EOF
 	}
-	if s.inBuf == nil {
-		s.inBuf = bufio.NewReader(s.In)
-	}
-	line, err := s.inBuf.ReadString('\n')
+	line, err := s.bufferedIn().ReadString('\n')
 	if errors.Is(err, io.EOF) {
 		if line == "" {
 			return "", io.EOF
@@ -123,6 +130,15 @@ func (s *IOStreams) ReadLine() (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// bufferedIn returns the reader shared by ReadLine, ReadArg, and ReadArgs,
+// creating it over In on first use.
+func (s *IOStreams) bufferedIn() *bufio.Reader {
+	if s.inBuf == nil {
+		s.inBuf = bufio.NewReader(s.In)
+	}
+	return s.inBuf
 }
 
 // ColorEnabled reports whether text for Out takes colour. It reads the
