@@ -30,16 +30,35 @@ func Confirm(ios *iostreams.IOStreams, yes bool, prompt string) error {
 
 // ConfirmCmd asks the user to confirm prompt using the command's per-invocation
 // IOStreams and Runtime. It skips prompting when yes is true and fails with a
-// usage error naming --yes when non-interactive or when --json/--jq is active.
+// usage error naming --yes when non-interactive, when --json/--jq is active, or
+// when a --no-input flag on cmd is true.
 func ConfirmCmd(cmd *cobra.Command, yes bool, prompt string) error {
-	return confirm(IOStreams(cmd), yes, RuntimeFrom(cmd).WantsJSON(), prompt)
+	ios := IOStreams(cmd)
+	return confirm(ios, yes, !canPrompt(cmd, ios), prompt)
 }
 
-func confirm(ios *iostreams.IOStreams, yes, structured bool, prompt string) error {
+func canPrompt(cmd *cobra.Command, ios *iostreams.IOStreams) bool {
+	if cmd != nil && RuntimeFrom(cmd).WantsJSON() {
+		return false
+	}
+	if !ios.CanPrompt() {
+		return false
+	}
+	if cmd != nil {
+		if f := cmd.Flags().Lookup("no-input"); f != nil {
+			if noInput, err := cmd.Flags().GetBool("no-input"); err == nil && noInput {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func confirm(ios *iostreams.IOStreams, yes, nonInteractive bool, prompt string) error {
 	if yes {
 		return nil
 	}
-	if structured || !ios.CanPrompt() {
+	if nonInteractive || !ios.CanPrompt() {
 		return clierr.New(clierr.Usage, "confirmation required; pass --yes")
 	}
 	_, _ = fmt.Fprintf(ios.ErrOut, "%s [y/N]: ", prompt)
