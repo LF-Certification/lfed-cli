@@ -5,7 +5,8 @@ The `sdkfixture` plugin exercises the shared lfed plugin SDK end-to-end: piped s
 ## Sub-features
 
 - `echo-arg` prints an argument in TSV, `--json`, and `--jq` forms via `plugin.Printer` and `output.PrintOne`.
-- `echo-stdin` reads a line from piped stdin when passed `-`, proving stdin flows through `lfed` to a plugin.
+- `echo-stdin` resolves `-` through `IOStreams.ReadArg`: exactly one non-blank piped line, exit `2` on empty stdin, multiple non-blank lines, or a terminal stdin.
+- `targets-stdin` resolves targets through `IOStreams.ReadArgs`: positional args, one target per piped line with no args, `-` spliced in place, `[]` on empty input, exit `2` on duplicate `-` or a terminal stdin.
 - `confirm-noninteractive` refuses to prompt without a terminal on stdin (exit `2` naming `--yes`), and succeeds when `--yes` is passed.
 - `confirm-pty` drives `plugin.Confirm` under a PTY with `y` (exit `0`, prompt on stderr, clean result on stdout) and `n` (exit `1`, aborted on stderr).
 - `prompt-noninteractive` refuses to prompt for missing required flags without a terminal, under `CI=true`, with `--no-input`, or under `--json`/`--jq` (exit `2` naming the missing flag(s)), and succeeds when all required flags are supplied.
@@ -18,6 +19,7 @@ The `sdkfixture` plugin exercises the shared lfed plugin SDK end-to-end: piped s
 - `lfed plugin install ./src/lfed-sdkfixture`
 - `lfed sdkfixture echo hello --json`
 - `printf 'from-pipe\n' | lfed sdkfixture echo -`
+- `printf 'a\nb\n' | lfed sdkfixture targets x - y --json`
 - `lfed sdkfixture confirm` (interactive) or `lfed sdkfixture confirm --yes --json`
 - `lfed sdkfixture prompt` (interactive) or `lfed sdkfixture prompt --name alpha --count 3 --json`
 - `lfed sdkfixture fail --json`
@@ -32,6 +34,15 @@ Preconditions:
 
 - **echo-arg.** `lfed-verify run <id> sdk-echo-tsv -- sdkfixture echo hello` (exit `0`, stdout `MESSAGE<TAB>hello` and `SOURCE<TAB>arg`), `lfed-verify run <id> sdk-echo-json -- sdkfixture echo hello --json` (exit `0`, indented JSON equal to `{"message": "hello", "source": "arg"}`), and `lfed-verify run <id> sdk-echo-jq -- sdkfixture echo hello --jq .message` (exit `0`, stdout `hello`).
 - **echo-stdin.** Write a stdin file: `printf 'piped line\n' > "$S/echo.in"`. Run `lfed-verify run <id> sdk-echo-stdin --stdin "$S/echo.in" -- sdkfixture echo - --json`. Exit `0`, empty stderr, indented JSON equal to `{"message": "piped line", "source": "stdin"}`, and `.verify-evidence/<id>/sdk-echo-stdin/stdin` holds `piped line`.
+- **echo-stdin errors.** `printf '' > "$S/empty.in"` and `printf 'a\nb\n' > "$S/two.in"`. `lfed-verify run <id> sdk-echo-empty --stdin "$S/empty.in" -- sdkfixture echo -`: exit `2`, stderr `lfed sdkfixture: expected a target on stdin, got empty input`. `lfed-verify run <id> sdk-echo-multi --stdin "$S/two.in" -- sdkfixture echo - --json`: exit `2`, stderr `{"error":{"code":"USAGE","exit_code":2,"message":"expected a single target on stdin, got multiple lines","retryable":false}}`. `lfed-verify pty <id> sdk-echo-pty -- sdkfixture echo -`: exit `2` without waiting for input, stderr `lfed sdkfixture: cannot read target from stdin: stdin is a terminal`.
+- **targets-stdin.** Reuse `empty.in` and `two.in`, and `printf '\r\n x \r\n\t\ny' > "$S/crlf.in"`.
+  - Positional: `lfed-verify run <id> sdk-targets-args -- sdkfixture targets a b`: exit `0`, stdout `a` then `b`.
+  - Piped, no args: `lfed-verify run <id> sdk-targets-pipe --stdin "$S/two.in" -- sdkfixture targets --json`: exit `0`, JSON array of `{"target": "a"}` and `{"target": "b"}`. Explicit `-` (`sdk-targets-dash ... -- sdkfixture targets -`) prints the same two lines.
+  - Mixed: `lfed-verify run <id> sdk-targets-mixed --stdin "$S/two.in" -- sdkfixture targets x - y`: exit `0`, stdout `x`, `a`, `b`, `y` in that order.
+  - CRLF and blank lines: `lfed-verify run <id> sdk-targets-crlf --stdin "$S/crlf.in" -- sdkfixture targets --json`: exit `0`, targets `x` and `y` only.
+  - Empty piped stdin: `lfed-verify run <id> sdk-targets-empty --stdin "$S/empty.in" -- sdkfixture targets --json`: exit `0`, stdout `[]`; without `--json` stdout is empty.
+  - Duplicate `-`: `lfed-verify run <id> sdk-targets-dup -- sdkfixture targets - -`: exit `2`, stderr `lfed sdkfixture: stdin "-" may only be specified once`.
+  - Terminal stdin: `lfed-verify pty <id> sdk-targets-pty -- sdkfixture targets` exits `2` with `missing target; pass arguments or pipe targets on stdin`; `lfed-verify pty <id> sdk-targets-pty-dash -- sdkfixture targets a -` exits `2` with `cannot read targets from stdin: stdin is a terminal`. Neither waits for input.
 - **confirm-noninteractive.** `lfed-verify run <id> sdk-confirm-notty -- sdkfixture confirm`: exit `2`, empty stdout, stderr `lfed sdkfixture: confirmation required; pass --yes`. With `--json`: `lfed-verify run <id> sdk-confirm-notty-json -- sdkfixture confirm --json` exits `2` and stderr is the single line `{"error":{"code":"USAGE","exit_code":2,"message":"confirmation required; pass --yes","retryable":false}}`. With `--yes`: `lfed-verify run <id> sdk-confirm-yes -- sdkfixture confirm --yes --json` exits `0`, empty stderr, indented JSON equal to `{"confirmed": true}`.
 - **confirm-pty.** Create input files: `printf 'y\n' > "$S/yes.in"` and `printf 'n\n' > "$S/no.in"`.
   - Accept: `lfed-verify pty <id> sdk-confirm-pty-yes --input "$S/yes.in" -- sdkfixture confirm`. Exit `0`, stderr contains `Proceed? [y/N]: `, stdout is TSV `CONFIRMED\ttrue` (unmixed with the prompt), and `input` is saved in the evidence dir.

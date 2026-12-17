@@ -45,7 +45,7 @@ This document defines CLI design rules for `lfed`, its plugin SDK (`sdk/`), and 
 - Reserve short flags for common interactive options. Use long flags in scripts and documentation (cli.style #10).
 - Resolve configuration in strict precedence order: flags > environment > project > user > system > defaults (cli.style #11).
 - Store config, state, data, and cache in standard XDG and platform directories. Never write credentials or state into the working directory or edit shell profiles unasked (cli.style #13, #56).
-- Read stdin when no input file is given and write data to stdout so commands compose (cli.style #15).
+- Read stdin when no input file is given and write data to stdout so commands compose (cli.style #15; use `IOStreams.ReadArg` and `IOStreams.ReadArgs`).
 
 ## Output and streams
 

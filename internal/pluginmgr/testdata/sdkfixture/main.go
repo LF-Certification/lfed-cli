@@ -5,8 +5,6 @@
 package main
 
 import (
-	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -52,6 +50,7 @@ func main() {
 	}
 	root.AddCommand(
 		newEchoCmd(),
+		newTargetsCmd(),
 		newConfirmCmd(),
 		newPromptCmd(),
 		newFailCmd(),
@@ -70,18 +69,46 @@ func newEchoCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res := echoResult{Message: args[0], Source: "arg"}
+			msg, err := plugin.IOStreams(cmd).ReadArg(args[0])
+			if err != nil {
+				return err
+			}
+			res := echoResult{Message: msg, Source: "arg"}
 			if args[0] == "-" {
-				line, err := plugin.IOStreams(cmd).ReadLine()
-				if err != nil && !errors.Is(err, io.EOF) {
-					return err
-				}
-				res.Message = line
 				res.Source = "stdin"
 			}
 			return output.PrintOne(p, res, []output.Column[echoResult]{
 				{Header: "message", Value: func(r echoResult) string { return r.Message }},
 				{Header: "source", Value: func(r echoResult) string { return r.Source }},
+			})
+		},
+	}
+}
+
+type targetResult struct {
+	Target string `json:"target"`
+}
+
+func newTargetsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "targets [target...]",
+		Short:   "Print targets from arguments, stdin, or both",
+		Example: "  printf 'a\\nb\\n' | lfed sdkfixture targets x - y --json",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := plugin.Printer(cmd)
+			if err != nil {
+				return err
+			}
+			targets, err := plugin.IOStreams(cmd).ReadArgs(args)
+			if err != nil {
+				return err
+			}
+			rows := make([]targetResult, 0, len(targets))
+			for _, t := range targets {
+				rows = append(rows, targetResult{Target: t})
+			}
+			return output.Print(p, rows, []output.Column[targetResult]{
+				{Header: "target", Value: func(r targetResult) string { return r.Target }},
 			})
 		},
 	}
