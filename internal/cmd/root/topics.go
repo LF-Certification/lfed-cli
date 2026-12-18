@@ -48,7 +48,7 @@ func helpTopics() []*cobra.Command {
 				lfed reads these variables.
 
 				LFED_CONTEXT
-				    The deployment context: dev, staging or prod. The --context flag
+				    The context: dev, staging or prod. The --context flag
 				    overrides it. It overrides the config file.
 
 				LFED_CONFIG_DIR

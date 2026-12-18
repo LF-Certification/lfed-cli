@@ -1,7 +1,8 @@
 # lfed-cli
 
 `lfed` is the Linux Foundation Education platform CLI.
-The host binary logs in, selects a deployment context and runs plugins.
+The host binary logs in, selects a context and runs plugins.
+A context is `dev`, `staging` or `prod`. It sets the login and the API that `lfed` and its plugins use.
 Plugins are separate binaries that `lfed` installs from signed OCI artifacts.
 
 ## Install
