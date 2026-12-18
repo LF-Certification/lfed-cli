@@ -39,7 +39,7 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 			codes for a program.
 		`),
 		Example: cmdutil.Examples(`
-			# Select the deployment context
+			# Select the dev context
 			$ lfed context use dev
 
 			# Log in
@@ -78,7 +78,7 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 	}
 
 	pf := cmd.PersistentFlags()
-	pf.StringVarP(&f.ContextFlag, "context", "c", "", "Deployment context: dev, staging or prod. Overrides LFED_CONTEXT and the config file.")
+	pf.StringVarP(&f.ContextFlag, "context", "c", "", "Select the context: dev, staging or prod. Overrides LFED_CONTEXT and the config file.")
 	pf.BoolVar(&f.JSON, "json", false, "Print the result as JSON on stdout, and an error as JSON on stderr.")
 	pf.StringVar(&f.JQ, "jq", "", "Filter the JSON result with a jq expression. Implies --json.")
 	pf.BoolVarP(&f.Quiet, "quiet", "q", false, "Print errors only on stderr.")

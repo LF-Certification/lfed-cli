@@ -15,7 +15,16 @@ import (
 func NewCmd(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "context",
-		Short: "Select the deployment context: dev, staging or prod",
+		Short: "Select the context: dev, staging or prod",
+		Long: cmdutil.Long(`
+			Select the context: dev, staging or prod.
+
+			A context sets the login service, the stored credentials and the API
+			base URL that lfed and its plugins use.
+
+			lfed resolves the active context in this order: the --context flag,
+			LFED_CONTEXT, the config file.
+		`),
 	}
 	cmd.AddCommand(newListCmd(f), newUseCmd(f), newCurrentCmd(f))
 	return cmd
