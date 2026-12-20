@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.3.0] - 2026-12-20
+
+### Features
+
+- *(plugin)* Declare plugin prerequisites in the manifest (#22)
+- *(plugin)* Report a panic in a plugin as a crash (#21)
+- *(clierr)* Add exit_code and retryable to JSON error envelope
+- *(sdk)* Add IOStreams.ReadLine, CanPrompt, and ConfirmCmd
+- *(sdk)* Add RequireFlags interactive TTY prompt helper
+- *(sdk)* Add IOStreams.ReadArg and ReadArgs stdin helpers
+
+### Bug fixes
+
+- *(sdk/httpc)* Inject debug writer, cap responses, and sanitize errors
+- *(sdk/httpc)* Format transport errors and distinguish gateway 404s
+
+### Refactor
+
+- *(sdk)* Replace global flag state with per-invocation runtime
+
+### Testing
+
+- *(sdk)* Fuzz output flag recovery and HTTP error response parsing
+
+### Miscellaneous
+
+- *(go)* Bump toolchain to go1.27.5 and x/net to v0.64.0
+- *(deps)* Bump Go dependencies in root and sdk modules (#32)
+- *(lint)* Remove global gosec exclusions and justify suppressions
+
 ## [0.2.0] - 2026-12-08
 
 ### Features
