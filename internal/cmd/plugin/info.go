@@ -1,7 +1,7 @@
 package plugin
 
 import (
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -12,8 +12,6 @@ import (
 	"go.ed.linuxfoundation.org/lfed/sdk/usage"
 )
 
-// infoRow is listRow plus what only info shows. Shared keys keep the
-// names and meanings that "lfed plugin list -o json" gives them.
 type infoRow struct {
 	listRow
 	// CatalogAlias, Owner and Homepage are search's keys. Owner and Homepage
@@ -112,18 +110,20 @@ func (r infoRow) signature() pluginmgr.Signature {
 	return *r.Provenance.Signature
 }
 
-var infoColumns = []output.Column[infoRow]{
+var infoDefaultColumns = []output.Column[infoRow]{
 	{Header: "name", Value: func(r infoRow) string { return r.Name }},
-	{Header: "version", Value: func(r infoRow) string { return r.Version }},
-	{Header: "status", Value: func(r infoRow) string { return r.status() }},
-	{Header: "catalog", Value: func(r infoRow) string { return r.catalog() }},
-	{Header: "source", Value: func(r infoRow) string { return r.Source.String() }},
 	{Header: "summary", Value: func(r infoRow) string { return r.Summary }},
+	{Header: "version", Value: func(r infoRow) string { return r.Version }},
+	{Header: "catalog", Value: func(r infoRow) string { return r.catalog() }},
+	{Header: "package", Value: func(r infoRow) string { return r.Source.String() }},
+	{Header: "source", Value: infoRow.codeText},
+}
+
+var infoVerboseColumns = slices.Concat(infoDefaultColumns, []output.Column[infoRow]{
 	{Header: "requires lfed", Value: func(r infoRow) string { return r.RequiresLfed }},
-	{Header: "prerequisites", Value: infoRow.prerequisites},
 	{Header: "owner", Value: func(r infoRow) string { return r.Owner }},
 	{Header: "homepage", Value: func(r infoRow) string { return r.Homepage }},
-	{Header: "installed", Value: func(r infoRow) string {
+	{Header: "installed at", Value: func(r infoRow) string {
 		if r.Provenance == nil {
 			return ""
 		}
@@ -131,7 +131,6 @@ var infoColumns = []output.Column[infoRow]{
 	}},
 	{Header: "digest", Value: func(r infoRow) string { return r.Source.Digest }},
 	{Header: "binary", Value: func(r infoRow) string { return r.Binary }},
-	{Header: "code", Value: infoRow.codeText},
 	{Header: "revision", Value: func(r infoRow) string {
 		if c := r.code(); c != nil {
 			return c.Revision
@@ -142,18 +141,23 @@ var infoColumns = []output.Column[infoRow]{
 	{Header: "signer", Value: func(r infoRow) string { return r.signature().Identity }},
 	{Header: "issuer", Value: func(r infoRow) string { return r.signature().Issuer }},
 	{Header: "build run", Value: func(r infoRow) string { return r.signature().BuildRun }},
-}
+})
 
 func newInfoCmd(f *cmdutil.Factory) *cobra.Command {
 	return &cobra.Command{
 		Use:   "info <name>",
 		Short: "Show where an installed plugin and its source code came from",
 		Long: cmdutil.Long(`
-			Show what lfed recorded when it installed a plugin: its source,
-			catalog owner, OCI digest, verified signer, and the repository
-			and commit of its source code.
+			Show what lfed recorded when it installed a plugin. By default
+			info prints a compact view: name, summary, version, catalog,
+			PACKAGE (the OCI reference or path lfed installed from) and
+			SOURCE (the repository and commit of its source code).
 
-			CODE comes from the signing certificate when the certificate
+			--verbose (-v) also prints the full install, catalog and
+			signing details: REQUIRES LFED, OWNER, HOMEPAGE, INSTALLED AT,
+			DIGEST, BINARY, REVISION, BASIS, SIGNER, ISSUER and BUILD RUN.
+
+			SOURCE comes from the signing certificate when the certificate
 			names a repository. Otherwise it is the publisher's
 			org.opencontainers.image.source annotation, and BASIS says
 			whether a signature covered it. lfed reads only the install
@@ -168,6 +172,9 @@ func newInfoCmd(f *cmdutil.Factory) *cobra.Command {
 		Example: cmdutil.Examples(`
 			$ lfed plugin info monkeysay
 
+			# Show the full install, catalog and signing details
+			$ lfed plugin info monkeysay --verbose
+
 			# Print only the source code URL
 			$ lfed plugin info monkeysay --jq .source_url
 		`),
@@ -180,18 +187,17 @@ func newInfoCmd(f *cmdutil.Factory) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output.PrintOne(f.Printer(), newInfoRow(inst, f.Version), infoColumns)
+			columns := infoDefaultColumns
+			if f.Debug {
+				columns = infoVerboseColumns
+			}
+			if err := output.PrintOne(f.Printer(), newInfoRow(inst, f.Version), columns); err != nil {
+				return err
+			}
+			if !f.Debug && f.IOStreams.IsStdoutTTY() {
+				f.Notef("\nRun \"lfed plugin info %s --verbose\" for more info.", inst.Manifest.Name)
+			}
+			return nil
 		},
 	}
-}
-
-func (r infoRow) prerequisites() string {
-	parts := make([]string, len(r.Prerequisites))
-	for i, req := range r.Prerequisites {
-		parts[i] = req.Binary
-		if req.Why != "" {
-			parts[i] += " (" + req.Why + ")"
-		}
-	}
-	return strings.Join(parts, ", ")
 }
