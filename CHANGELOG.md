@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.6.0] - 2026-12-21
+
+### Features
+
+- *(selfupdate)* Add LFED_NO_SELF_UPDATE to disable updates
+- *(plugin)* Declare plugin prerequisites in the manifest (#22)
+- *(clierr)* Add exit_code and retryable to JSON error envelope
+- Add Nix flake for installing lfed
+- *(sdk)* Add IOStreams.ReadLine, CanPrompt, and ConfirmCmd
+- *(plugin)* Make plugin info compact by default
+
+### Documentation
+
+- Record architecture decisions in the repository
+- *(adr)* Propose cli.style as the primary CLI standard (#17)
+- *(style)* Add init house override for local workspace scaffolding (#23)
+- Add root AGENTS.md, accept ADR 0002, and update README
+- *(style)* Generalize house override #3 for multi-word flags (#30)
+
+### Testing
+
+- *(pluginmgr)* Fuzz plugin source parsing and OCI binary extraction
+- *(verify)* Cover plugin.RequireFlags in sdkfixture and guidelines
+- *(verify)* Cover ReadArg and ReadArgs in sdkfixture and guidelines
+
+### Miscellaneous
+
+- Run checks on pushes to main
+- *(deps)* Bump the github-actions group across 1 directory with 3 updates
+- *(go)* Bump toolchain to go1.27.5 and x/net to v0.64.0
+- *(deps)* Bump Go dependencies in root and sdk modules (#32)
+- Track cli release version in VERSION
+- Check VERSION against CHANGELOG.md and tags
+- *(nix)* Enable proxyVendor for lfed
+- Run nix flake check in release workflow
+- *(nix)* Read VERSION, filter src, and add runtime checks
+- *(nix)* Watch VERSION in PR flake check
+- *(release)* Check nix upfront and document Go requirement
+- *(verify)* Move skill to .agents/skills and cover SDK plugins
+- Add sdk-apidiff, pre-commit, CODEOWNERS, and contract sync tests
+- *(lint)* Remove global gosec exclusions and justify suppressions
+
 ## [0.5.0] - 2026-12-08
 
 ### Features
