@@ -88,7 +88,14 @@ func Install(ctx context.Context, f *cmdutil.Factory, arg string, opts Options) 
 		if err != nil {
 			return Installed{}, err
 		}
-		return installOCI(ctx, f, repo, src, res, opts, entry)
+		p, err := installOCI(ctx, f, repo, src, res, opts, entry)
+		if err != nil {
+			return Installed{}, err
+		}
+		if opts.AllowUnsigned {
+			f.Warnf("%s installed without signature verification", p.Source)
+		}
+		return p, nil
 	}
 	return Installed{}, fmt.Errorf("unknown source type %q", src.Type)
 }
@@ -184,9 +191,6 @@ func install(ctx context.Context, f *cmdutil.Factory, opts Options, fetch fetchF
 	final := filepath.Join(dir, m.Name)
 	if err := replaceDir(stage, final); err != nil {
 		return Installed{}, err
-	}
-	if src.Type != SourcePath && opts.AllowUnsigned {
-		fmt.Fprintf(f.IOStreams.ErrOut, "warning: %s installed without signature verification\n", src)
 	}
 	return Installed{Manifest: m, Source: src, Provenance: &prov, Dir: final, Binary: filepath.Join(final, BinaryName(m.Name))}, nil
 }

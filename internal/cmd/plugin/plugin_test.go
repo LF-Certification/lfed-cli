@@ -1,16 +1,29 @@
 package plugin
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/opencontainers/go-digest"
+	"github.com/opencontainers/image-spec/specs-go"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	oras "oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/registry/remote"
 
 	"go.ed.linuxfoundation.org/lfed/internal/cmdutil"
 	"go.ed.linuxfoundation.org/lfed/internal/config"
@@ -216,6 +229,262 @@ func TestUpgradeReportsFailures(t *testing.T) {
 	if !strings.Contains(out.String(), "failed: ") || !strings.Contains(out.String(), "source unknown") {
 		t.Errorf("table = %q", out.String())
 	}
+}
+
+func TestUpgradeSpinner(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LFED_PLUGIN_DIR", dir)
+	writeFake(t, dir, "hello", "0.0.1", "Say hello")
+
+	t.Run("tty", func(t *testing.T) {
+		f, out, errOut := newFactory("table")
+		f.IOStreams.SetStderrTTY(true)
+		if err := execute(t, f, "upgrade"); err != nil {
+			t.Fatal(err)
+		}
+		got := errOut.String()
+		if !strings.Contains(got, "Upgrading plugins") || !strings.HasSuffix(got, "\r\x1b[K") {
+			t.Errorf("stderr = %q; want label then erased line", got)
+		}
+		if !strings.Contains(out.String(), "hello\t0.0.1\t") {
+			t.Errorf("stdout = %q", out.String())
+		}
+	})
+
+	t.Run("dry run", func(t *testing.T) {
+		f, _, errOut := newFactory("table")
+		f.IOStreams.SetStderrTTY(true)
+		if err := execute(t, f, "upgrade", "--dry-run"); err != nil {
+			t.Fatal(err)
+		}
+		got := errOut.String()
+		if !strings.Contains(got, "Checking plugin upgrades") || !strings.HasSuffix(got, "\r\x1b[K") {
+			t.Errorf("stderr = %q; want dry-run label then erased line", got)
+		}
+	})
+
+	t.Run("non-tty", func(t *testing.T) {
+		f, _, errOut := newFactory("table")
+		if err := execute(t, f, "upgrade"); err != nil {
+			t.Fatal(err)
+		}
+		if errOut.Len() != 0 {
+			t.Errorf("stderr = %q; want nothing without TTY", errOut.String())
+		}
+	})
+
+	t.Run("quiet suppresses spinner", func(t *testing.T) {
+		f, _, errOut := newFactory("table")
+		f.Quiet = true
+		f.IOStreams.SetStderrTTY(true)
+		if err := execute(t, f, "upgrade"); err != nil {
+			t.Fatal(err)
+		}
+		if errOut.Len() != 0 {
+			t.Errorf("stderr = %q; want nothing under --quiet", errOut.String())
+		}
+	})
+
+	t.Run("verbose overrides quiet", func(t *testing.T) {
+		f, _, errOut := newFactory("table")
+		f.Quiet = true
+		f.Debug = true
+		f.IOStreams.SetStderrTTY(true)
+		if err := execute(t, f, "upgrade"); err != nil {
+			t.Fatal(err)
+		}
+		got := errOut.String()
+		if !strings.Contains(got, "Upgrading plugins") || !strings.HasSuffix(got, "\r\x1b[K") {
+			t.Errorf("stderr = %q; want spinner under --quiet --verbose", got)
+		}
+	})
+
+	t.Run("erases before hint on empty dir", func(t *testing.T) {
+		t.Setenv("LFED_PLUGIN_DIR", t.TempDir())
+		f, _, errOut := newFactory("table")
+		f.IOStreams.SetStderrTTY(true)
+		if err := execute(t, f, "upgrade"); err != nil {
+			t.Fatal(err)
+		}
+		got := errOut.String()
+		eraseIdx := strings.LastIndex(got, "\r\x1b[K")
+		hintIdx := strings.Index(got, noPluginsHint)
+		if eraseIdx < 0 || hintIdx < 0 || eraseIdx > hintIdx {
+			t.Errorf("stderr = %q; want spinner erased before empty hint", got)
+		}
+	})
+
+	t.Run("erases on error", func(t *testing.T) {
+		f, _, errOut := newFactory("table")
+		f.IOStreams.SetStderrTTY(true)
+		err := execute(t, f, "upgrade", "nosuch")
+		var notFound *pluginmgr.NotFoundError
+		if !errors.As(err, &notFound) {
+			t.Fatalf("err = %v, want *NotFoundError", err)
+		}
+		got := errOut.String()
+		if !strings.Contains(got, "Upgrading plugins") || !strings.HasSuffix(got, "\r\x1b[K") {
+			t.Errorf("stderr = %q; want spinner erased on error", got)
+		}
+	})
+}
+
+func publishTestPlugin(t *testing.T, host, name, version, binPath string) {
+	t.Helper()
+	binData, err := os.ReadFile(binPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: pluginmgr.BinaryName(name), Mode: 0o755, Size: int64(len(binData))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(binData); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	repo, err := remote.NewRepository(host + "/plugins/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.PlainHTTP = true
+	layer, err := oras.PushBytes(ctx, repo, pluginmgr.LayerMediaType, archive.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestData, err := json.Marshal(sdkplugin.Manifest{
+		SchemaVersion: sdkplugin.ManifestSchemaVersion,
+		Name:          name,
+		Version:       version,
+		Summary:       "Test plugin for lfed plugin install",
+		RequiresLfed:  ">=0.1.0 <1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := oras.PushBytes(ctx, repo, pluginmgr.ConfigMediaType, manifestData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc, err := oras.PackManifest(ctx, repo, oras.PackManifestVersion1_1, pluginmgr.ArtifactType, oras.PackManifestOptions{
+		ConfigDescriptor:    &cfg,
+		Layers:              []ocispec.Descriptor{layer},
+		ManifestAnnotations: map[string]string{ocispec.AnnotationCreated: "2026-01-01T00:00:00Z"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc.Platform = &ocispec.Platform{OS: runtime.GOOS, Architecture: runtime.GOARCH}
+	idx := ocispec.Index{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageIndex,
+		Annotations: map[string]string{
+			ocispec.AnnotationVersion:        version,
+			pluginmgr.AnnotationName:         name,
+			pluginmgr.AnnotationRequiresLfed: ">=0.1.0 <1",
+		},
+		Manifests: []ocispec.Descriptor{desc},
+	}
+	idxData, err := json.Marshal(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idxDesc := ocispec.Descriptor{MediaType: ocispec.MediaTypeImageIndex, Digest: digest.FromBytes(idxData), Size: int64(len(idxData))}
+	if err := repo.Manifests().PushReference(ctx, idxDesc, bytes.NewReader(idxData), version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpgradeSpinnerEmitsUnsignedWarningAfterErase(t *testing.T) {
+	srv := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	t.Cleanup(srv.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	t.Setenv("LFED_CATALOG", writeCatalog(t, t.TempDir(), "empty.json"))
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GH_TOKEN", "")
+
+	bin := buildPlugin(t, "alpha")
+	publishTestPlugin(t, host, "alpha", "0.0.1", bin)
+
+	writeInstalledOCI := func(t *testing.T, dir string) {
+		t.Helper()
+		writeFake(t, dir, "alpha", "0.0.0", "Old")
+		rec := map[string]any{
+			"schema_version": "1",
+			"name":           "alpha",
+			"version":        "0.0.0",
+			"summary":        "Old",
+			"requires_lfed":  ">=0.1.0 <1",
+			"source":         pluginmgr.Source{Type: pluginmgr.SourceOCI, Ref: host + "/plugins/alpha", Version: "0.0.0"},
+		}
+		data, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "alpha", pluginmgr.ManifestFile), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("dry run emits no unsigned warning", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("LFED_PLUGIN_DIR", dir)
+		writeInstalledOCI(t, dir)
+		f, _, errOut := newFactory("table")
+		f.IOStreams.SetStderrTTY(true)
+		if err := execute(t, f, "upgrade", "--dry-run", "--allow-unsigned", "alpha"); err != nil {
+			t.Fatal(err)
+		}
+		got := errOut.String()
+		if !strings.Contains(got, "Checking plugin upgrades") || !strings.HasSuffix(got, "\r\x1b[K") {
+			t.Errorf("stderr = %q; want dry-run spinner erased with no warning", got)
+		}
+	})
+
+	t.Run("warning follows spinner erase", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("LFED_PLUGIN_DIR", dir)
+		writeInstalledOCI(t, dir)
+		f, _, errOut := newFactory("table")
+		f.IOStreams.SetStderrTTY(true)
+		if err := execute(t, f, "upgrade", "--allow-unsigned", "alpha"); err != nil {
+			t.Fatal(err)
+		}
+		got := errOut.String()
+		eraseIdx := strings.LastIndex(got, "\r\x1b[K")
+		warnIdx := strings.Index(got, "warning: ")
+		if eraseIdx < 0 || warnIdx < 0 || eraseIdx > warnIdx {
+			t.Errorf("stderr = %q; want spinner erased before unsigned warning", got)
+		}
+		if !strings.Contains(got[warnIdx:], "installed without signature verification\n") {
+			t.Errorf("stderr = %q; want unsigned warning text", got)
+		}
+	})
+
+	t.Run("quiet suppresses spinner and unsigned warning", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("LFED_PLUGIN_DIR", dir)
+		writeInstalledOCI(t, dir)
+		f, _, errOut := newFactory("table")
+		f.Quiet = true
+		f.IOStreams.SetStderrTTY(true)
+		if err := execute(t, f, "upgrade", "--allow-unsigned", "alpha"); err != nil {
+			t.Fatal(err)
+		}
+		if errOut.Len() != 0 {
+			t.Errorf("stderr = %q; want nothing under --quiet", errOut.String())
+		}
+	})
 }
 
 func TestGroupWithoutSubcommandPrintsHelp(t *testing.T) {

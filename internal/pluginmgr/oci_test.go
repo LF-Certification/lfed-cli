@@ -529,6 +529,46 @@ func TestUpgrade(t *testing.T) {
 	}
 }
 
+func TestUpgradeUnsignedWarningDeferred(t *testing.T) {
+	dir := setPluginDir(t)
+	host := testRegistry(t)
+	archive := tarGz(t, helloBin, "lfed-hello")
+	f, errOut := testFactory(t)
+	ctx := context.Background()
+	unsigned := Options{AllowUnsigned: true}
+
+	publish(t, host, "hello", "0.0.1", ">=0.1.0 <1", []platform{hostPlatform}, archive)
+	if _, err := Install(ctx, f, "hello", unsigned); err != nil {
+		t.Fatal(err)
+	}
+	errOut.Reset()
+
+	rewriteSource(t, dir, "hello", Source{Type: SourceOCI, Ref: host + "/lfed-cli-plugins/hello", Version: "0.0.0"})
+	f.IOStreams.SetStderrTTY(true)
+	stop := f.StartProgress("Upgrading plugins")
+	results, err := Upgrade(ctx, f, []string{"hello"}, false, unsigned)
+	stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || !results[0].Upgraded {
+		t.Fatalf("results = %+v", results)
+	}
+	if !strings.Contains(results[0].Warning, "installed without signature verification") {
+		t.Errorf("Warning = %q; want unsigned warning", results[0].Warning)
+	}
+	if strings.Contains(errOut.String(), "installed without signature verification") {
+		t.Errorf("stderr = %q; Upgrade wrote warning while spinner was active", errOut.String())
+	}
+	raw, err := json.Marshal(results[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(raw)), "warning") {
+		t.Errorf("json = %s; Warning must not appear in JSON output", raw)
+	}
+}
+
 func TestUpgradeContinuesAfterFailure(t *testing.T) {
 	dir := setPluginDir(t)
 	host := testRegistry(t)

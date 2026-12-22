@@ -20,6 +20,8 @@ type UpgradeResult struct {
 	Note string `json:"note,omitempty"`
 
 	Error string `json:"error,omitempty"`
+
+	Warning string `json:"-"`
 }
 
 func Upgrade(ctx context.Context, f *cmdutil.Factory, names []string, dryRun bool, opts Options) ([]UpgradeResult, error) {
@@ -114,8 +116,12 @@ func upgradeOne(ctx context.Context, f *cmdutil.Factory, p Installed, dryRun boo
 		r.Note = "dry run"
 		return r, nil
 	}
-	if _, err := installOCI(ctx, f, repo, want, res, opts, entry); err != nil {
+	installed, err := installOCI(ctx, f, repo, want, res, opts, entry)
+	if err != nil {
 		return r, err
+	}
+	if opts.AllowUnsigned {
+		r.Warning = fmt.Sprintf("%s installed without signature verification", installed.Source)
 	}
 	r.Upgraded = true
 	return r, nil

@@ -286,7 +286,19 @@ func newUpgradeCmd(f *cmdutil.Factory) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Reserved = reservedNames(cmd.Root())
+			label := "Upgrading plugins"
+			if dryRun {
+				label = "Checking plugin upgrades"
+			}
+			stop := f.StartProgress(label)
+			defer stop()
 			results, upgradeErr := pluginmgr.Upgrade(cmd.Context(), f, args, dryRun, opts)
+			stop()
+			for _, r := range results {
+				if r.Warning != "" {
+					f.Warnf("%s", r.Warning)
+				}
+			}
 			if len(results) == 0 && upgradeErr == nil {
 				f.Notef(noPluginsHint)
 			}
